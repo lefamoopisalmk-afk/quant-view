@@ -20,7 +20,7 @@ import * as ptq from "./lib/ptq.js";
 import * as info from "./lib/market-info.js";
 import { registerIndicator, INDICATORS } from "./public/lib/indicators.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
-import { quantChecks } from "./public/lib/quant.js";
+import { quantChecks } from "./public/lib/robustness.js";
 import { parseTf } from "./public/lib/series.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
 import { createAccountService } from "./lib/accounts.js";

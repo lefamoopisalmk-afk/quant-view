@@ -1,4 +1,4 @@
-// Quant checks for a strategy tester result: is the backtest real, or luck and overfitting?
+// Robustness checks for a strategy tester result: is the backtest real, or luck and overfitting?
 // The methods are the published ones quant desks use (and PTQ runs):
 //   - walk-forward: pick the best settings on the past only, then score them on the next stretch
 //   - probability of backtest overfitting (PBO) by combinatorially symmetric cross-validation
