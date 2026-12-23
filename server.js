@@ -282,7 +282,8 @@ function serveStatic(res, baseDir, rel) {
       // Only the app's own script files run: text that slips into the page as HTML can't execute.
       ...(path.extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}),
       "Cache-Control":
-        accountsEnabled && path.extname(file) === ".html"
+        publicGuestEnabled ||
+        (accountsEnabled && path.extname(file) === ".html")
           ? "no-store"
           : rel.startsWith("vendor/")
             ? "public, max-age=86400"

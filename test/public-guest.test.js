@@ -44,6 +44,11 @@ const post = (url, body, origin = base) =>
 test("public guest mode serves the app and advertises no account requirement", async () => {
   const page = await get("/");
   assert.equal(page.status, 200);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  assert.equal(
+    (await get("/js/app.js")).headers.get("cache-control"),
+    "no-store",
+  );
   const session = await (await get("/api/auth/session")).json();
   assert.deepEqual(session, {
     enabled: false,
