@@ -17,6 +17,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
 const GOLD_SYMBOL = "BINANCE:PAXGUSDT";
+const GUEST_STATE_KEY = "quant-view:public-guest-state:v1";
 const DEFAULT_WATCHLISTS = {
   Main: [GOLD_SYMBOL],
 };
@@ -29,11 +30,13 @@ class App {
     this.prices = {};
     this.priceListeners = new Set();
     this.saveTimer = null;
+    this.guestSaveWarningShown = false;
   }
 
   async init() {
     const session = await api.get("/api/auth/session");
     this.accountMode = session.enabled;
+    this.guestMode = session.guest === true;
     if (session.enabled && !session.authenticated) {
       showAccountGate();
       return;
@@ -46,15 +49,34 @@ class App {
         location.reload();
       };
     }
+    if (this.guestMode) {
+      $("#alertBtn").classList.add("hidden");
+      $("#sideTabs [data-tab='alerts']")?.remove();
+      $("#bottomTabs [data-tab='ptq']")?.remove();
+    }
     let state = {};
-    try {
-      state = await api.get("/api/state");
-    } catch {
-      /* first run */
+    if (this.guestMode) {
+      try {
+        const saved = localStorage.getItem(GUEST_STATE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            throw new Error("Saved chart settings are not a valid object.");
+          state = parsed;
+        }
+      } catch (e) {
+        this.toast(`Couldn't read this browser's saved chart settings: ${e.message}`, "err");
+      }
+    } else {
+      try {
+        state = await api.get("/api/state");
+      } catch {
+        /* first run */
+      }
     }
     this.state = {
       layout: "1",
-      panes: [createDefaultPane(newUid)],
+      panes: [createDefaultPane(newUid, { sharedStrategy: this.guestMode })],
       watchlists: DEFAULT_WATCHLISTS,
       activeWatchlist: "Main",
       drawings: {},
@@ -93,7 +115,7 @@ class App {
     this.panels = initPanels(this);
     this.bindKeys();
     this.showRibbon();
-    this.listenAlerts();
+    if (!this.guestMode) this.listenAlerts();
     this.checkHealth();
     setInterval(() => this.checkHealth(), 60000);
   }
@@ -103,6 +125,17 @@ class App {
     this.state.panes = this.panes.map((p) => p.cfg);
     this.state.active = this.panes.indexOf(this.active);
     clearTimeout(this.saveTimer);
+    if (this.guestMode) {
+      try {
+        localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(this.state));
+      } catch (e) {
+        if (!this.guestSaveWarningShown) {
+          this.toast(`Couldn't save in this browser: ${e.message}`, "err");
+          this.guestSaveWarningShown = true;
+        }
+      }
+      return;
+    }
     this.saveTimer = setTimeout(
       () =>
         api
@@ -361,7 +394,7 @@ class App {
   setSymbol(sym, pane = this.active) {
     if (this.settings.lockedSymbol && sym !== this.settings.lockedSymbol) {
       this.toast(
-        `This local chart is locked to ${displayTicker(this.settings.lockedSymbol)}.`,
+        `This chart is locked to ${displayTicker(this.settings.lockedSymbol)}.`,
         "err",
       );
       return;
@@ -383,7 +416,7 @@ class App {
         (t, i) =>
           `${i === 1 ? "<hr>" : ""}<button data-tool="${t.id}" title="${t.label}"><svg viewBox="0 0 24 24">${t.icon}</svg></button>`,
       ).join("") +
-      '<hr><button data-act="alert" title="Alert when price crosses the selected line"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/></svg></button>' +
+      `${this.guestMode ? "" : '<hr><button data-act="alert" title="Alert when price crosses the selected line"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/></svg></button>'}` +
       '<button data-act="delete" title="Delete selected drawing (Delete key)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' +
       '<button data-act="clear" title="Remove all drawings on this symbol"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
     bar.onclick = (e) => {
@@ -510,11 +543,14 @@ class App {
   }
 
   openIndicatorPicker() {
+    const footer = this.guestMode
+      ? '<span class="hint-text" style="margin-right:auto">Your chart changes are saved in this browser. Shared indicator code is read-only.</span>'
+      : '<span class="hint-text" style="margin-right:auto">No limit per chart. Write your own in the Indicator editor tab.</span><button class="btn" data-new>New custom indicator</button>';
     const card = this.modal(
       "Indicators",
       `<input class="search-in" id="indQ" placeholder="Search ${INDICATORS.length} indicators…" autocomplete="off"><div class="list" id="indList"></div>`,
       {
-        foot: '<span class="hint-text" style="margin-right:auto">No limit per chart. Write your own in the Indicator editor tab.</span><button class="btn" data-new>New custom indicator</button>',
+        foot: footer,
       },
     );
     const q = card.querySelector("#indQ"),
@@ -549,10 +585,12 @@ class App {
         this.pickAnchor(this.active, uid, anchor.key);
       } else this.toast(`Added ${BY_ID[it.dataset.id].name}`);
     };
-    card.querySelector("[data-new]").onclick = () => {
-      this.closeModal();
-      this.panels.showBottom("editor");
-    };
+    const newButton = card.querySelector("[data-new]");
+    if (newButton)
+      newButton.onclick = () => {
+        this.closeModal();
+        this.panels.showBottom("editor");
+      };
     draw();
     q.focus();
   }
@@ -658,7 +696,7 @@ class App {
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
       <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
       <label class="field">Countdown to bar close<select id="lCount"><option value="1" ${look.countdown ? "selected" : ""}>Show</option><option value="0" ${!look.countdown ? "selected" : ""}>Hide</option></select></label>
-    </div><p class="hint-text">Everything you save lives in the <code>data</code> folder next to the app, on your machine.</p>`,
+    </div><p class="hint-text">${this.guestMode ? "Your chart and drawings are saved only in this browser on this device. Clearing this browser's site data will remove them." : "Everything you save lives in the <code>data</code> folder next to the app, on your machine."}</p>`,
       { foot: '<button class="btn" data-reset>Default look</button><button class="btn primary" data-ok>Save</button>' },
     );
     card.querySelector("[data-reset]").onclick = () => {
@@ -906,12 +944,16 @@ class App {
         failing.length ? "warn" : "ok",
         failing.length
           ? `Some sources are failing (${failing.join(", ")}); fallbacks are in use.`
-          : "All data sources responding",
+          : this.guestMode
+            ? "All data sources responding; chart changes are saved in this browser only."
+            : "All data sources responding",
       );
     } catch {
       this.setStatus(
         "bad",
-        "The local server is not responding. Is it still running?",
+        this.guestMode
+          ? "The public chart server is not responding."
+          : "The local server is not responding. Is it still running?",
       );
     }
   }

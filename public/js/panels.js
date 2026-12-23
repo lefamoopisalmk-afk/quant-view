@@ -694,8 +694,8 @@ export function initPanels(app) {
       ]
         .map(([v, t]) => `<option value="${v}"${tState.settings.intrabar === v ? " selected" : ""}>${t}</option>`)
         .join("")}</select></label></div>
-      <h4>Your own data</h4><div class="row-flex"><button class="btn small" id="tImpBars">Import bars (CSV)</button><button class="btn small" id="tImpSig">Import signal (CSV)</button><input type="file" id="tImpFile" accept=".csv,.txt,text/csv" hidden></div>
-      <p class="hint-text">Bars: time, open, high, low, close and volume, one symbol per file (an Alpaca export works as it is). They chart as CSV:NAME on their own timeframe and longer. Signal: time and position, 1 long, 0 flat, -1 short, from that bar's close. It loads here as rules, so Run on chart and the quant checks test your strategy as written.</p>
+      <h4>Your own data</h4><div class="row-flex"><button class="btn small" id="tImpBars"${app.guestMode ? ' disabled title="Imports are disabled on the public guest site"' : ""}>Import bars (CSV)</button><button class="btn small" id="tImpSig"${app.guestMode ? ' disabled title="Imports are disabled on the public guest site"' : ""}>Import signal (CSV)</button><input type="file" id="tImpFile" accept=".csv,.txt,text/csv" hidden></div>
+      <p class="hint-text">${app.guestMode ? "CSV imports are disabled on this public guest site. Use the local app to import your own data." : "Bars: time, open, high, low, close and volume, one symbol per file (an Alpaca export works as it is). They chart as CSV:NAME on their own timeframe and longer. Signal: time and position, 1 long, 0 flat, -1 short, from that bar's close. It loads here as rules, so Run on chart and the quant checks test your strategy as written."}</p>
       <div class="row-flex" style="margin-top:12px"><button class="btn" id="tSave">Save strategy</button><button class="btn" id="tJson">Edit as JSON</button></div>
     </div><div class="right" id="tOut"><div class="hint-text">Pick or build a strategy, then press <b>Run on chart</b>. It runs on the active chart's symbol and timeframe.</div></div></div>`;
     for (const k of ["entryLong", "exitLong", "entryShort", "exitShort"])
@@ -932,7 +932,8 @@ export function initPanels(app) {
     );
     equityChart.timeScale().fitContent();
     mountQuantChecks($("#tQuant"), r);
-    mountPtqCheck($("#tPtq"), { strategy: r.strat, symbol: r.symbol, tf: r.tf, name: tState.name || `${displayTicker(r.symbol)} ${r.tf}` });
+    if (!app.guestMode)
+      mountPtqCheck($("#tPtq"), { strategy: r.strat, symbol: r.symbol, tf: r.tf, name: tState.name || `${displayTicker(r.symbol)} ${r.tf}` });
   }
 
   // ======================= SCREENER =======================
@@ -1602,8 +1603,8 @@ export function initPanels(app) {
 };
 `;
   let edFile = null;
-  const edListHtml = (list) =>
-    list.map((c) => `<div class="card" data-file="${esc(c.file)}"><div class="top"><span>${esc(c.file)}</span><span class="row-flex"><button class="btn small" data-act="open">Edit</button><button class="btn small" data-act="add">Add to chart</button><button class="btn small danger" data-act="del">Delete</button></span></div>${c.error ? `<div class="sub down" style="white-space:pre-line">${esc(c.error)}</div>` : ""}</div>`).join("") || '<p class="hint-text">None yet.</p>';
+  const edListHtml = (list, readOnly = false) =>
+    list.map((c) => `<div class="card" data-file="${esc(c.file)}"><div class="top"><span>${esc(c.file)}</span><span class="row-flex">${readOnly ? "" : '<button class="btn small" data-act="open">Edit</button>'}<button class="btn small" data-act="add">Add to chart</button>${readOnly ? "" : '<button class="btn small danger" data-act="del">Delete</button>'}</span></div>${c.error ? `<div class="sub down" style="white-space:pre-line">${esc(c.error)}</div>` : ""}</div>`).join("") || '<p class="hint-text">None yet.</p>';
   async function renderEditor() {
     let list = [];
     try {
@@ -1611,13 +1612,18 @@ export function initPanels(app) {
     } catch {
       /* none */
     }
-    bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex"><button class="btn primary" id="edNew">New indicator</button></div>
-      <h4>Your indicators</h4><div id="edList">${edListHtml(list)}</div>
-      <p class="hint-text">Each indicator is JavaScript in the format in <code>docs/custom-indicators.md</code> (start from <code>docs/indicator-template.js</code>). It is checked before it is saved. In hosted accounts, your code is private to your account and runs in your browser; in local mode, files live in the app's <code>custom</code> folder. Only add code you wrote, your agent wrote, or you've read. You can also ask your AI agent: "add an indicator to Quant View that…" and it will write the file for you.</p></div>
-      <div class="right"><div class="row-flex"><input class="in" id="edName" placeholder="Indicator name" style="flex:1"><button class="btn" id="edSave">Save</button><button class="btn primary" id="edSaveAdd">Save and add to chart</button></div><textarea class="in" id="edCode" spellcheck="false" style="flex:1;min-height:220px"></textarea><div id="edErr" class="down" style="white-space:pre-line"></div></div></div>`;
+    const editorHint = app.guestMode
+      ? "Shared indicator code is read-only on this public site. You can add the shared indicators to your chart; your chart settings stay in this browser."
+      : `Each indicator is JavaScript in the format in docs/custom-indicators.md. Hosted accounts keep code private to that account; local files live in custom/. Only add code you wrote or have read.`;
+    bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex"><button class="btn primary" id="edNew"${app.guestMode ? " disabled" : ""}>New indicator</button></div>
+      <h4>Your indicators</h4><div id="edList">${edListHtml(list, app.guestMode)}</div>
+      <p class="hint-text">${editorHint}</p></div>
+      <div class="right"><div class="row-flex"><input class="in" id="edName" placeholder="Indicator name" style="flex:1" ${app.guestMode ? "disabled" : ""}><button class="btn" id="edSave"${app.guestMode ? " disabled" : ""}>Save</button><button class="btn primary" id="edSaveAdd"${app.guestMode ? " disabled" : ""}>Save and add to chart</button></div><textarea class="in" id="edCode" spellcheck="false" style="flex:1;min-height:220px" ${app.guestMode ? "disabled" : ""}></textarea><div id="edErr" class="down" style="white-space:pre-line"></div></div></div>`;
     const code = $("#edCode");
-    code.value = TEMPLATE;
-    $("#edName").value = "EMA ribbon squeeze";
+    code.value = app.guestMode
+      ? "The shared indicator source is available in the public GitHub repository."
+      : TEMPLATE;
+    $("#edName").value = app.guestMode ? "Shared indicators" : "EMA ribbon squeeze";
     code.onkeydown = (e) => {
       if (e.key !== "Tab") return;
       e.preventDefault();
@@ -1630,6 +1636,7 @@ export function initPanels(app) {
       $("#edName").value = "My indicator";
     };
     const save = async (add) => {
+      if (app.guestMode) return;
       $("#edErr").textContent = "";
       const name = $("#edName").value.trim() || "indicator";
       let src = code.value;
@@ -1689,7 +1696,7 @@ export function initPanels(app) {
   }
   const renderEditorList = async () => {
     const box = $("#edList");
-    if (box) box.innerHTML = edListHtml(await api.get("/api/custom").catch(() => []));
+    if (box) box.innerHTML = edListHtml(await api.get("/api/custom").catch(() => []), app.guestMode);
   };
 
   // Limit and stop orders in the replay account fill when a replayed bar's range reaches them.

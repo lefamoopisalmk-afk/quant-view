@@ -33,15 +33,23 @@ const CUSTOM = path.join(ROOT, "custom");
 const VERSION = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 ).version;
-let HOST = process.env.HOST || (process.env.QT_AUTH === "1" ? "0.0.0.0" : "127.0.0.1");
+let HOST = process.env.HOST || (process.env.QT_AUTH === "1" || process.env.QT_PUBLIC_GUEST === "1" ? "0.0.0.0" : "127.0.0.1");
 const START_PORT = Number(process.env.PORT) || 3777;
 const GOLD_SYMBOL = "BINANCE:PAXGUSDT";
 let accountsEnabled = process.env.QT_AUTH === "1";
+let publicGuestEnabled = process.env.QT_PUBLIC_GUEST === "1";
 let accountStore = null;
 let accountService = null;
-let publicOrigin = process.env.QT_PUBLIC_ORIGIN || "";
+let publicOrigin = process.env.QT_PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL || "";
 const userAlertServices = new Map();
-const PUBLIC_CUSTOM_FILES = new Set(["no-gaps-candles-colors.js"]);
+const PUBLIC_CUSTOM_FILES = new Set([
+  "no-gaps-candles-colors.js",
+  "714-method-timezones.js",
+]);
+
+function isHostedProfile() {
+  return accountsEnabled || publicGuestEnabled;
+}
 
 function isGoldSymbol(symbol) {
   return String(symbol || "")
@@ -143,11 +151,10 @@ async function readText(req, limit = 300e6) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-// The server only answers to this machine's browser. Writes need a custom header, which a random
-// website can't add to a cross-site request, so other pages can't drive your terminal.
+// Hosted requests are restricted to the configured site origin. Local writes need the app header.
 function allowed(req) {
-  if (accountsEnabled) {
-    if (!accountService || !publicOrigin) return false;
+  if (isHostedProfile()) {
+    if ((accountsEnabled && !accountService) || !publicOrigin) return false;
     let expected;
     try {
       expected = new URL(publicOrigin);
@@ -210,6 +217,30 @@ export function configureAccountStore(store, options = {}) {
   });
   accountsEnabled = true;
   publicOrigin = origin;
+  if (options.host) HOST = options.host;
+}
+
+export function configurePublicGuest(options = {}) {
+  if (accountsEnabled)
+    throw new Error("Public guest mode cannot be combined with accounts.");
+  const origin = options.publicOrigin || publicOrigin;
+  if (!origin) throw new Error("QT_PUBLIC_ORIGIN is required for public guest mode.");
+  const parsedOrigin = new URL(origin);
+  if (
+    parsedOrigin.pathname !== "/" ||
+    parsedOrigin.search ||
+    parsedOrigin.hash ||
+    parsedOrigin.username ||
+    parsedOrigin.password
+  )
+    throw new Error("QT_PUBLIC_ORIGIN must be an origin without a path or credentials.");
+  if (
+    process.env.NODE_ENV === "production" &&
+    parsedOrigin.protocol !== "https:"
+  )
+    throw new Error("Public guest mode requires an HTTPS QT_PUBLIC_ORIGIN in production.");
+  publicGuestEnabled = true;
+  publicOrigin = parsedOrigin.origin;
   if (options.host) HOST = options.host;
 }
 
@@ -337,6 +368,10 @@ async function getCandlesForUser(userId, symbol, tf, limit) {
     if (!entry) throw httpError(404, `There's no imported file called ${name}.`);
     return imports.csvCandlesFromText(name, tf, limit, entry.content);
   }
+  if (publicGuestEnabled && String(symbol).startsWith("CSV:"))
+    throw httpError(403, "Imported files are not available in public guest mode.");
+  if (isHostedProfile() && !isGoldSymbol(symbol))
+    throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
   return data.getCandles(symbol, tf, limit);
 }
 
@@ -387,6 +422,14 @@ async function handle(req, res) {
     return send(res, 400, "Bad URL");
   }
   const q = Object.fromEntries(url.searchParams);
+  if (
+    publicGuestEnabled &&
+    !["GET", "HEAD"].includes(req.method) &&
+    !(req.method === "POST" && ["/api/scan", "/api/backtest"].includes(p))
+  )
+    return send(res, 403, {
+      error: "This public guest site allows analysis but does not save server-side changes.",
+    });
 
   if (!p.startsWith("/api/")) {
     if (p === "/" || p === "/index.html")
@@ -406,6 +449,11 @@ async function handle(req, res) {
         if (!PUBLIC_CUSTOM_FILES.has(file))
           return send(res, 404, "Not found");
       }
+      if (
+        publicGuestEnabled &&
+        !PUBLIC_CUSTOM_FILES.has(path.basename(p.slice(8)))
+      )
+        return send(res, 404, "Not found");
       return serveStatic(res, CUSTOM, p.slice(8));
     }
     return serveStatic(res, PUBLIC, p.slice(1));
@@ -414,7 +462,12 @@ async function handle(req, res) {
   try {
     if (p.startsWith("/api/auth/")) {
       if (p === "/api/auth/session" && req.method === "GET" && !accountsEnabled)
-        return send(res, 200, { enabled: false, authenticated: true, user: null });
+        return send(res, 200, {
+          enabled: false,
+          authenticated: true,
+          user: null,
+          ...(publicGuestEnabled ? { guest: true } : {}),
+        });
       if (!accountsEnabled)
         return send(res, 404, { error: "Accounts are not enabled." });
       if (p === "/api/auth/session" && req.method === "GET") {
@@ -457,14 +510,16 @@ async function handle(req, res) {
       return send(res, 200, {
         ok: true,
         app: "quant-view",
-        ...(accountsEnabled ? {} : { root: ROOT }),
+        ...(isHostedProfile() ? {} : { root: ROOT }),
         version: VERSION,
         node: process.version,
         platform: process.platform,
         providers: data.health,
-        feeds: feeds.configured(),
+        ...(publicGuestEnabled ? {} : { feeds: feeds.configured() }),
         yahoo: data.yahooAvailable() ? "available" : "rate limited",
-        alerts: accountsEnabled
+        alerts: publicGuestEnabled
+          ? 0
+          : accountsEnabled
           ? (await accountStore.listData("alerts")).reduce(
               (total, row) =>
                 total + (row.value || []).filter((alert) => alert.active).length,
@@ -474,26 +529,26 @@ async function handle(req, res) {
       });
     }
     if (p === "/api/probe") return send(res, 200, await data.probeAll());
-    if (p === "/api/resolve" && accountsEnabled) {
+    if (p === "/api/resolve" && isHostedProfile()) {
       if (!isGoldSymbol(q.symbol))
         throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
       return send(res, 200, await data.resolve(GOLD_SYMBOL));
     }
     if (p === "/api/resolve")
-      return send(res, 200, await data.resolve(q.symbol));
+    return send(res, 200, await data.resolve(q.symbol));
     if (p === "/api/search")
       return send(
         res,
         200,
-        await data.search(accountsEnabled ? "PAXGUSDT" : q.q),
+        await data.search(isHostedProfile() ? "PAXGUSDT" : q.q),
       );
     if (p === "/api/spread") {
-      if (accountsEnabled)
+      if (isHostedProfile())
         throw httpError(403, "Symbol comparisons are disabled.");
       return send(res, 200, await data.getSpread(q.symbol));
     }
     if (p === "/api/candles") {
-      if (accountsEnabled && !isGoldSymbol(q.symbol))
+      if (isHostedProfile() && !isGoldSymbol(q.symbol))
         throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
     }
     if (p === "/api/candles")
@@ -508,7 +563,7 @@ async function handle(req, res) {
         ),
       );
     if (p === "/api/quotes") {
-      if (accountsEnabled) {
+      if (isHostedProfile()) {
         const symbols = (q.symbols || "").split(",").filter(Boolean);
         if (symbols.some((symbol) => !isGoldSymbol(symbol)))
           throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
@@ -618,6 +673,7 @@ async function handle(req, res) {
     }
     // Your own data files (lib/imports.js): bars chart as CSV:<NAME>; a signal becomes an indicator.
     if (p === "/api/imports") {
+      if (publicGuestEnabled) return send(res, 200, []);
       if (!accountsEnabled) return send(res, 200, imports.listImports());
       const files = await accountStore.getData(req.user.id, "imports", {});
       return send(
@@ -702,7 +758,9 @@ async function handle(req, res) {
         return send(
           res,
           200,
-          accountsEnabled
+          publicGuestEnabled
+            ? {}
+            : accountsEnabled
             ? await accountStore.getData(req.user.id, "state", {})
             : store.read("state", {}),
         );
@@ -728,6 +786,7 @@ async function handle(req, res) {
       }
     }
     if (p === "/api/events") {
+      if (publicGuestEnabled) return send(res, 404, { error: "Alerts are not available in public guest mode." });
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
@@ -741,6 +800,7 @@ async function handle(req, res) {
       return;
     }
     if (p === "/api/alerts") {
+      if (publicGuestEnabled) return send(res, 200, []);
       const service = accountsEnabled ? alertsFor(req.user.id) : alerts;
       if (req.method === "GET") return send(res, 200, await service.list());
       if (req.method === "POST") {
@@ -753,15 +813,18 @@ async function handle(req, res) {
       }
     }
     if (p === "/api/alerts/log") {
+      if (publicGuestEnabled) return send(res, 200, []);
       const service = accountsEnabled ? alertsFor(req.user.id) : alerts;
       return send(res, 200, await service.history());
     }
     if (p === "/api/alerts/check" && req.method === "POST") {
+      if (publicGuestEnabled) return send(res, 404, { error: "Alerts are not available in public guest mode." });
       const service = accountsEnabled ? alertsFor(req.user.id) : alerts;
       await service.evaluate();
       return send(res, 200, { ok: true });
     }
     if (p.startsWith("/api/alerts/")) {
+      if (publicGuestEnabled) return send(res, 404, { error: "Alerts are not available in public guest mode." });
       const id = p.split("/")[3];
       const service = accountsEnabled ? alertsFor(req.user.id) : alerts;
       if (req.method === "DELETE") {
@@ -796,6 +859,12 @@ async function handle(req, res) {
     }
     if (p === "/api/custom") {
       if (req.method === "GET") {
+        if (publicGuestEnabled)
+          return send(
+            res,
+            200,
+            listCustom().filter((item) => PUBLIC_CUSTOM_FILES.has(item.file)),
+          );
         if (!accountsEnabled) return send(res, 200, listCustom());
         const custom = await accountStore.getData(req.user.id, "custom", {});
         const privateIndicators = Object.entries(custom).map(([file, value]) => ({
@@ -873,7 +942,7 @@ async function handle(req, res) {
     }
     // PTQ connector: reads and fail-safe controls only. There is no route here that arms a
     // strategy or places an order; that stays inside PTQ (`ptq arm-strategy`).
-    if (accountsEnabled && p.startsWith("/api/ptq/"))
+    if ((accountsEnabled || publicGuestEnabled) && p.startsWith("/api/ptq/"))
       return send(res, 404, { error: "Unknown endpoint" });
     if (p === "/api/ptq/status") return send(res, 200, await ptq.status());
     if (p === "/api/ptq/overview") return send(res, 200, await ptq.overview());
@@ -937,6 +1006,8 @@ const isMain =
 const relaunched = isMain ? relaunchForProxy() : null;
 if (relaunched) process.exit(await relaunched);
 if (isMain) {
+  if (accountsEnabled && publicGuestEnabled)
+    throw new Error("QT_AUTH and QT_PUBLIC_GUEST cannot both be enabled.");
   if (accountsEnabled) {
     const origin = process.env.QT_PUBLIC_ORIGIN;
     if (!origin) throw new Error("QT_PUBLIC_ORIGIN is required when QT_AUTH=1.");
@@ -952,20 +1023,26 @@ if (isMain) {
       publicOrigin: origin,
       secureCookies: process.env.QT_COOKIE_SECURE !== "0",
     });
+  } else if (publicGuestEnabled) {
+    configurePublicGuest();
+    for (const c of listCustom().filter((item) => PUBLIC_CUSTOM_FILES.has(item.file)))
+      await loadCustom(c.file);
   } else {
     for (const c of listCustom()) await loadCustom(c.file);
   }
   const { server, port } = await start();
   const url = accountsEnabled
     ? publicOrigin
-    : `http://localhost:${port}`;
+    : publicGuestEnabled
+      ? publicOrigin
+      : `http://localhost:${port}`;
   if (accountsEnabled) startAccountAlerts();
-  else alerts.start();
+  else if (!publicGuestEnabled) alerts.start();
   console.log(
-    `\n  Quant View ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  ${accountsEnabled ? "Data:  PostgreSQL" : `Data:  ${store.DATA_DIR}`}\n`,
+    `\n  Quant View ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  ${accountsEnabled ? "Data:  PostgreSQL" : publicGuestEnabled ? "Data:  visitor browsers" : `Data:  ${store.DATA_DIR}`}\n`,
   );
   if (proxyNote()) console.log(`  ${proxyNote()}\n`);
-  if (!accountsEnabled && HOST !== "127.0.0.1" && HOST !== "localhost")
+  if (!isHostedProfile() && HOST !== "127.0.0.1" && HOST !== "localhost")
     console.log(
       `  Also on your network: ${lanAddresses()
         .filter((a) => a.includes(".") && a !== "127.0.0.1")

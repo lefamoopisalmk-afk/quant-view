@@ -6,4 +6,3 @@ video/
 dist/
 target/
 custom/signal-*.js
-custom/714-method-timezones.js

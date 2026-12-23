@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createDefaultPane } from "../public/lib/default-state.js";
 import noGaps from "../custom/no-gaps-candles-colors.js";
 
-test("fresh charts retain EMA and RSI and add gapless candles, not personal timezone marks", () => {
+test("fresh local charts retain EMA and RSI with gapless candles, not personal timezone marks", () => {
   const pane = createDefaultPane();
   assert.deepEqual(
     pane.indicators.map((indicator) => indicator.id),
@@ -11,6 +11,26 @@ test("fresh charts retain EMA and RSI and add gapless candles, not personal time
   );
   assert.equal(pane.indicators[2].params.applyToDayOpenOnly, "No");
   assert.equal(pane.indicators[2].params.candleStyle, "Chart defaults");
+});
+
+test("public guest charts include the shared 714 Method settings by default", () => {
+  const pane = createDefaultPane(undefined, { sharedStrategy: true });
+  assert.equal(pane.indicators[3].id, "custom:714-method-timezones");
+  assert.deepEqual(pane.indicators[3].params, {
+    show0102: "Off",
+    show0203: "On",
+    show0708: "Off",
+    show0809: "On",
+    show1314: "Off",
+    show1415: "Off",
+    showSunday: "Off",
+    showMonday: "On",
+    showTuesday: "On",
+    showWednesday: "On",
+    showThursday: "Off",
+    showFriday: "Off",
+    showSaturday: "Off",
+  });
 });
 
 test("gapless defaults preserve chart colors and personal styling stays optional", () => {

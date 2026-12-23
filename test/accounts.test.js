@@ -162,13 +162,13 @@ test("chart state, alerts, imports and custom indicators stay private per accoun
     ),
   );
   assert.ok(
-    !(await (await request("/api/custom", firstCookie)).json()).some(
+    (await (await request("/api/custom", firstCookie)).json()).some(
       (item) => item.file === "714-method-timezones.js",
     ),
   );
   assert.equal(
     (await request("/custom/714-method-timezones.js", firstCookie)).status,
-    404,
+    200,
   );
   assert.ok(
     (await (await request("/api/custom", firstCookie)).json()).some(

@@ -28,6 +28,12 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 
 **Use it on a phone on the same Wi-Fi.** Start it on your computer with `HOST=0.0.0.0` (PowerShell: `$env:HOST="0.0.0.0"; node server.js`). Open the network address the app prints on your phone. The computer must stay on. This is local-network access, not public hosting; don't expose the server to the internet.
 
+## Open a public link
+
+[Create a free public preview](https://render.com/deploy?repo=https://github.com/lefamoopisalmk-afk/quant-view). It runs independently of your computer and VS Code. The preview has no sign-up page: each visitor's chart, drawings and settings are saved only in that visitor's browser, on that device. Clearing that browser's site data removes them. There is no shared server save or cloud sync.
+
+The free host sleeps after 15 minutes without visitors, so the first person back may wait about a minute. It has no persistent server disk; all shared indicator code is in this public repository. The 714 Method timezones indicator is included and is on the default chart for the public preview. Its source is public and can be copied. Public guest mode disables alerts, CSV imports, private indicator editing, and PTQ connections; use the local app for those.
+
 ## What's in it
 
 | You get | Notes |
@@ -185,7 +191,7 @@ Quant View never sees your PTQ licence key or your exchange keys, never places a
 
 ## Limits
 
-- It runs on your computer. Close the laptop and alerts stop.
+- Local mode runs on your computer. Close the laptop and local alerts stop.
 - No broker connection. Paper trading only, on purpose.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - No social feed, no mobile app, no cloud sync.

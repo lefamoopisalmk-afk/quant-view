@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: quant-view
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: QT_PUBLIC_GUEST
+        value: "1"

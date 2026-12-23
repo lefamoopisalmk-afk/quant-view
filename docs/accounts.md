@@ -2,7 +2,9 @@
 
 Quant View's normal desktop mode is still local and does not use accounts. A hosted deployment can enable password-only accounts and store each account's chart state, alerts, alert history, custom indicators, and imported CSV files in PostgreSQL.
 
-Do not expose a local-mode server to the internet. For a public service, deploy behind an HTTPS reverse proxy and set `QT_AUTH=1`.
+Do not expose a local-mode server to the internet. For a public service with private cloud saves, deploy behind HTTPS and set `QT_AUTH=1` with PostgreSQL as described below.
+
+For a no-account public preview, set `QT_PUBLIC_GUEST=1` and `QT_PUBLIC_ORIGIN` to the site's HTTPS origin. On Render, `RENDER_EXTERNAL_URL` supplies the origin automatically. This mode needs no database: each visitor's chart state stays in that visitor's browser. The server only allows read-only requests plus chart analysis requests, and does not store visitor state, alerts, imports, or custom indicators. Only indicator files explicitly listed in `PUBLIC_CUSTOM_FILES` are shared. Do not enable both `QT_AUTH` and `QT_PUBLIC_GUEST`.
 
 ## Requirements
 
