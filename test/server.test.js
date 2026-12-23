@@ -20,9 +20,21 @@ test('health and the app page load', async () => {
   const session = await (await fetch(`${base}/api/auth/session`)).json();
   assert.equal(session.enabled, false, 'local mode remains account-free');
   const page = await (await fetch(`${base}/`)).text();
-  assert.ok(page.includes('Quant View'));
+  assert.ok(page.includes('<title>Quant View - Free Gold Trading Terminal</title>'));
+  assert.ok(page.includes('name="description"'));
+  assert.ok(page.includes('"@type": "SoftwareApplication"'));
+  assert.ok(page.includes('"name": "Lefa Moopisa"'));
   const lib = await fetch(`${base}/vendor/lightweight-charts.standalone.production.js`);
   assert.equal(lib.status, 200);
+});
+
+test('search engines can discover the public app and its sitemap', async () => {
+  const robots = await fetch(`${base}/robots.txt`);
+  assert.equal(robots.status, 200);
+  assert.match(await robots.text(), /Sitemap: https:\/\/quant-view\.onrender\.com\/sitemap\.xml/);
+  const sitemap = await fetch(`${base}/sitemap.xml`);
+  assert.equal(sitemap.status, 200);
+  assert.match(await sitemap.text(), /<loc>https:\/\/quant-view\.onrender\.com\/<\/loc>/);
 });
 
 test('the page says so when the chart library is blocked or the file is opened directly', async () => {
