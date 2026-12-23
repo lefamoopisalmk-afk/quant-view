@@ -22,6 +22,7 @@ test('health and the app page load', async () => {
   const page = await (await fetch(`${base}/`)).text();
   assert.ok(page.includes('<title>Quant View - Free Gold Trading Terminal</title>'));
   assert.ok(page.includes('name="description"'));
+  assert.ok(page.includes('name="google-site-verification"'));
   assert.ok(page.includes('"@type": "SoftwareApplication"'));
   assert.ok(page.includes('"name": "Lefa Moopisa"'));
   const lib = await fetch(`${base}/vendor/lightweight-charts.standalone.production.js`);
