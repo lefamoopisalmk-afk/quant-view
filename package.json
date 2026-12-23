@@ -1,0 +1,30 @@
+{
+  "name": "quant-view",
+  "version": "1.0.0",
+  "description": "Quant View is a free trading terminal with charts, indicators, drawings, alerts, screener, heatmap, strategy tester, bar replay and paper trading.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.5"
+  },
+  "scripts": {
+    "start": "node server.js --open",
+    "serve": "node server.js",
+    "test": "node --test test/indicators.test.js test/default-state.test.js test/reference.test.js test/providers.test.js test/feeds.test.js test/series.test.js test/backtest.test.js test/server.test.js test/imports.test.js test/accounts.test.js test/ptq.test.js test/quant.test.js test/market-info.test.js test/drawings.test.js test/resize.test.js test/watchlist.test.js test/look.test.js test/paper.test.js test/view.test.js test/device-profile.test.js test/display-ticker.test.js",
+    "test:live": "node --test test/live.test.js",
+    "doctor": "node scripts/doctor.js",
+    "compare": "node scripts/compare.js",
+    "smoke": "node scripts/smoke.js",
+    "check": "node scripts/check.js",
+    "launch": "node scripts/launch.js",
+    "stop": "node scripts/stop.js",
+    "setup": "node scripts/setup.js"
+  },
+  "license": "MIT"
+}
