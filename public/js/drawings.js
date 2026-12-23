@@ -422,9 +422,9 @@ export class DrawingLayer {
           yt = this.y(target);
         const x1 = Math.min(a.x, b.x),
           w = Math.max(Math.abs(b.x - a.x), 40);
-        ctx.fillStyle = COLORS.up + "0.18)";
+        ctx.fillStyle = COLORS.up + "0.28)";
         ctx.fillRect(x1, a.y, w, yt - a.y);
-        ctx.fillStyle = COLORS.down + "0.18)";
+        ctx.fillStyle = COLORS.down + "0.28)";
         ctx.fillRect(x1, a.y, w, ys - a.y);
         ctx.strokeStyle = "#787b86";
         line(x1, a.y, x1 + w, a.y);

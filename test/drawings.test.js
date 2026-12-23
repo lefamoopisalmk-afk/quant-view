@@ -104,6 +104,34 @@ test("position tools keep the target at 2R initially and allow an independent ta
   assert.equal(positionLevels(movedRisk).stop, 85);
 });
 
+test("long and short position tools highlight both the target and stop areas", () => {
+  const layer = new DrawingLayer({
+    timeToX: (time) => time,
+    formatPrice: (price) => String(price),
+  });
+  layer.attached({ series: { priceToCoordinate: (price) => price }, requestUpdate() {} });
+  const fills = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    fillRect() { fills.push(this.fillStyle); },
+    measureText(text) { return { width: text.length * 5 }; },
+    fillText() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+    setLineDash() {},
+  };
+  layer.setItems([
+    { type: "long", points: [{ time: 10, price: 100 }, { time: 20, price: 90 }] },
+    { type: "short", points: [{ time: 30, price: 100 }, { time: 40, price: 110 }] },
+  ]);
+  layer.draw(ctx, { width: 100, height: 100 });
+  assert.equal(fills.filter((color) => color === "rgba(8,153,129,0.28)").length, 2);
+  assert.equal(fills.filter((color) => color === "rgba(242,54,69,0.28)").length, 2);
+});
+
 test("legacy position stop handles move to the red stop level", () => {
   const legacy = withPositionTarget({
     type: "long",
