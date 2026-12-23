@@ -11,6 +11,12 @@ export const LOOK_DEFAULTS = {
   countdown: true,
 };
 
+export const PUBLIC_GUEST_LOOK_DEFAULTS = {
+  grid: "none",
+  borders: true,
+  wicks: true,
+};
+
 const HEX = /^#[0-9a-f]{6}$/i;
 const GRIDS = ["both", "vert", "horz", "none"];
 

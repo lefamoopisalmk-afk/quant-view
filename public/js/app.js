@@ -8,7 +8,10 @@ import {
   compute,
 } from "../lib/indicators.js";
 import { parseTf, normTf, keepTf, toCsv, MAX_BARS } from "../lib/series.js";
-import { LOOK_DEFAULTS } from "../lib/look.js";
+import {
+  LOOK_DEFAULTS,
+  PUBLIC_GUEST_LOOK_DEFAULTS,
+} from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { createDefaultPane } from "../lib/default-state.js";
 import { defaultBarCount } from "../lib/device-profile.js";
@@ -86,6 +89,7 @@ class App {
       ...state,
     };
     this.barLimit = defaultBarCount();
+    const savedSettings = this.state.settings || {};
     this.settings = {
       theme: "dark",
       volume: true,
@@ -94,7 +98,15 @@ class App {
       stayInDrawMode: false,
       syncCrosshair: false,
       centreLast: 0,
-      ...this.state.settings,
+      ...savedSettings,
+      ...(this.guestMode
+        ? {
+            look: {
+              ...PUBLIC_GUEST_LOOK_DEFAULTS,
+              ...(savedSettings.look || {}),
+            },
+          }
+        : {}),
       lockedSymbol: GOLD_SYMBOL,
     };
     this.state.settings = this.settings;
@@ -700,7 +712,8 @@ class App {
       { foot: '<button class="btn" data-reset>Default look</button><button class="btn primary" data-ok>Save</button>' },
     );
     card.querySelector("[data-reset]").onclick = () => {
-      delete s.look;
+      if (this.guestMode) s.look = { ...PUBLIC_GUEST_LOOK_DEFAULTS };
+      else delete s.look;
       this.closeModal();
       this.persist();
       this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });

@@ -12,7 +12,9 @@ export function createDefaultPane(
         applyToDayOpenOnly: "No",
         dayChangeHourThreshold: 6,
         showPriceLine: "Yes",
-        candleStyle: "Chart defaults",
+        candleStyle: sharedStrategy
+          ? "Teal/red with white edges"
+          : "Chart defaults",
       },
     },
   ];

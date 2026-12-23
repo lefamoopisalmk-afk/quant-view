@@ -32,7 +32,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 
 [Create a free public preview](https://render.com/deploy?repo=https://github.com/lefamoopisalmk-afk/quant-view). It runs independently of your computer and VS Code. The preview has no sign-up page: each visitor's chart, drawings and settings are saved only in that visitor's browser, on that device. Clearing that browser's site data removes them. There is no shared server save or cloud sync.
 
-The free host sleeps after 15 minutes without visitors, so the first person back may wait about a minute. It has no persistent server disk; all shared indicator code is in this public repository. The 714 Method timezones indicator is included and is on the default chart for the public preview. Its source is public and can be copied. Public guest mode disables alerts, CSV imports, private indicator editing, and PTQ connections; use the local app for those.
+The free host sleeps after 15 minutes without visitors, so the first person back may wait about a minute. It has no persistent server disk; all shared indicator code is in this public repository. The public preview starts with the 714 Method timezones indicator, no gridlines, and teal/red candles with white borders and wicks. Its source is public and can be copied. Public guest mode disables alerts, CSV imports, private indicator editing, and PTQ connections; use the local app for those.
 
 ## What's in it
 

@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chartLook } from '../public/lib/look.js';
+import {
+  chartLook,
+  PUBLIC_GUEST_LOOK_DEFAULTS,
+} from '../public/lib/look.js';
 import { readdirSync, readFileSync } from 'node:fs';
 
 const theme = { up: '#089981', down: '#f23645', bg: '#131722' };
@@ -10,6 +13,13 @@ test('no settings follows the theme', () => {
     up: '#089981', down: '#f23645', bg: '#131722',
     vertGrid: true, horzGrid: true, borders: false, wicks: true, priceLine: true, countdown: true,
   });
+});
+
+test("public guest look removes gridlines and shows candle edges", () => {
+  const look = chartLook(PUBLIC_GUEST_LOOK_DEFAULTS, theme);
+  assert.equal(look.vertGrid || look.horzGrid, false);
+  assert.equal(look.borders, true);
+  assert.equal(look.wicks, true);
 });
 
 test('custom colours, grid and toggles apply', () => {

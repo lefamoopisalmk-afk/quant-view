@@ -15,6 +15,10 @@ test("fresh local charts retain EMA and RSI with gapless candles, not personal t
 
 test("public guest charts include the shared 714 Method settings by default", () => {
   const pane = createDefaultPane(undefined, { sharedStrategy: true });
+  assert.equal(
+    pane.indicators[2].params.candleStyle,
+    "Teal/red with white edges",
+  );
   assert.equal(pane.indicators[3].id, "custom:714-method-timezones");
   assert.deepEqual(pane.indicators[3].params, {
     show0102: "Off",
