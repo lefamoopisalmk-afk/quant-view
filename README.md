@@ -1,5 +1,7 @@
 # Quant View
 
+**Live app:** [quant-view.onrender.com](https://quant-view.onrender.com)
+
 A free trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
 
 Local mode opens straight to the chart, with no login or sign-up page. It's one small Node.js app with no install step; watchlists, drawings, alerts and paper trading are saved on that computer in `data/`. Optional hosted accounts are off by default; see [Hosted accounts](docs/accounts.md).
