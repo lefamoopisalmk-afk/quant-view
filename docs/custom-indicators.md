@@ -4,6 +4,8 @@
 
 A custom indicator is one JavaScript file in the `custom/` folder. Every file follows the same shape, so anyone (or any AI agent) can read, write and share one. Start from `docs/indicator-template.js`.
 
+The editor uses JavaScript ES modules with `export default`. Pine Script is not supported. The Indicator editor includes a Format guide and a starter example.
+
 ## The file
 
 ```js

@@ -3,6 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0e14" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/quant-view-icon-192.png" />
     <title>Quant View - Free Gold Trading Terminal</title>
     <meta
       name="description"
@@ -23,7 +26,11 @@
       content="A free, gold-focused trading terminal created by Lefa Moopisa."
     />
     <meta property="og:url" content="https://quant-view.onrender.com/" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://quant-view.onrender.com/quant-view-logo.png" />
+    <meta property="og:image:width" content="768" />
+    <meta property="og:image:height" content="768" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://quant-view.onrender.com/quant-view-logo.png" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -53,11 +60,12 @@
       }
     </script>
     <link rel="icon" type="image/png" href="/quant-view-logo.png" />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fragment+Mono&family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@1&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fragment+Mono&family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@1&display=swap" media="(min-width: 901px)" />
     <link rel="stylesheet" href="/css/app.css" />
   </head>
   <body>
     <header class="topbar">
+      <button id="mobileMenuBtn" class="tb mobile-only" title="Open chart menu" aria-label="Open chart menu"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       <div class="brand" title="Quant View" aria-label="Quant View">
         <img src="/quant-view-logo.png" alt="Quant View" width="26" height="26" />
       </div>
@@ -66,10 +74,17 @@
         class="tb symbol-btn"
         title="Change symbol (or just start typing)"
       >
-        <span id="symbolLabel">BTCUSDT</span>
+        <span id="symbolLabel">GOLD</span>
       </button>
       <div class="sep"></div>
+      <div class="market-tools" role="group" aria-label="Market tools">
+        <button id="marketHeatmapBtn" class="tb" title="Open market heatmap" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="10" height="9" rx="1"/><rect x="15" y="3" width="6" height="9" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="12" y="14" width="9" height="7" rx="1"/></svg><span>Market heatmap</span></button>
+        <button id="orderBookBtn" class="tb" title="Open live order book" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 5h8M3 9h6M3 13h9M3 17h5M15 5h6M14 9h7M16 13h5M13 17h8"/></svg><span>Order book</span></button>
+        <button id="replayBtn" class="tb" title="Bar replay"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4" /></svg><span>Replay</span></button>
+      </div>
+      <div class="sep"></div>
       <div id="tfButtons" class="tf-group"></div>
+      <select id="mobileTf" class="tb mobile-only" aria-label="Chart timeframe"></select>
       <input
         id="tfCustom"
         class="tf-custom"
@@ -83,6 +98,10 @@
         <svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 3" /></svg
         ><span>Indicators</span>
       </button>
+      <div class="sep"></div>
+      <button id="fullscreenBtn" class="tb icon mobile-only" title="Enter full screen" aria-label="Enter full screen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <button id="panelsBtn" class="tb" title="Analysis panels" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/></svg><span>Panels</span></button>
+      <button id="sideBtn" class="tb icon" title="Show or hide watchlist sidebar" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
       <button id="compareBtn" class="tb" title="Compare symbols">
         <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="8" />
@@ -103,24 +122,13 @@
       <label class="tb check" title="Change the symbol on every chart at once"
         ><input type="checkbox" id="syncSymbol" /> Sync</label
       >
-      <button id="replayBtn" class="tb" title="Bar replay">
-        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4" /></svg
-        ><span>Replay</span>
-      </button>
       <button id="alertBtn" class="tb" title="Create alert">
         <svg viewBox="0 0 24 24">
           <path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4" /></svg
         ><span>Alert</span>
       </button>
       <div class="spacer"></div>
-      <a
-        class="tb"
-        href="https://part-timequant.com/tradingview/help"
-        target="_blank"
-        rel="noopener"
-        title="What's new, how to update, and common questions"
-        >Help</a
-      >
+      <button id="helpBtn" class="tb" title="Local chart help">Help</button>
       <button id="logBtn" class="tb" title="Logarithmic price scale">
         Log
       </button>
@@ -148,31 +156,33 @@
         <button id="signOutBtn" class="tb">Sign out</button>
       </div>
     </header>
+    <div id="replayControls" class="replay-controls hidden" role="region" aria-label="Replay controls"></div>
+    <div id="panelsMenu" class="panels-menu hidden" aria-label="Analysis panels">
+      <button data-panel="tester">Strategy tester</button><button data-panel="screener">Screener</button>
+      <button data-panel="heatmap">Market heatmap</button><button data-panel="orderbook">Order book</button><button data-panel="seasonals">Seasonals</button>
+      <button data-panel="financials">Financials</button><button data-panel="paper">Paper trading</button>
+      <button data-panel="editor">Indicator editor</button><button data-panel="ptq">PTQ</button>
+      <button data-panel="close">Hide analysis panel</button>
+    </div>
 
-    <div id="ribbon" class="ribbon hidden">
-    <span class="ribbon-badge">Part-Time Quant Academy</span>
-    <span><b>$500 monthly strategy competition.</b> Scored on simulated money, plus live calls, support and a trading buddy.</span>
-    <a class="ribbon-cta" href="https://www.skool.com/part-time-quant-academy/about" target="_blank" rel="noopener">Join the Academy for $29/month &#8599;</a>
-    <a class="ribbon-terms" href="https://www.part-timequant.com/competition-terms" target="_blank" rel="noopener">Rules</a>
-    <button class="ribbon-x" title="Hide for a week" aria-label="Hide">&times;</button>
-  </div>
   <div class="main">
       <nav class="drawbar" id="drawbar"></nav>
       <section class="center">
         <div id="grid" class="grid"></div>
-        <div id="bottom" class="bottom collapsed">
+        <div id="bottom" class="bottom collapsed panel-hidden">
           <div class="tabs" id="bottomTabs">
             <button data-tab="tester" class="active">Strategy tester</button>
             <button data-tab="screener">Screener</button>
-            <button data-tab="heatmap">Heatmap</button>
+            <button data-tab="heatmap">Market heatmap</button>
+            <button data-tab="orderbook">Order book</button>
             <button data-tab="seasonals">Seasonals</button>
             <button data-tab="financials">Financials</button>
             <button data-tab="paper">Paper trading</button>
             <button data-tab="editor">Indicator editor</button>
           <button data-tab="ptq">PTQ</button>
             <div class="spacer"></div>
-            <button id="bottomToggle" class="icon" title="Show / hide panel">
-              <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></svg>
+            <button id="bottomToggle" class="icon" title="Hide analysis panel" aria-label="Hide analysis panel">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
           <div class="tab-body" id="bottomBody"></div>
@@ -184,6 +194,7 @@
           <button data-tab="alerts">Alerts</button>
           <button data-tab="calendar">Calendar</button>
           <button data-tab="news">News</button>
+          <button id="sideClose" title="Hide sidebar" aria-label="Hide sidebar">×</button>
         </div>
         <div class="tab-body" id="sideBody"></div>
       </aside>

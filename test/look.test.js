@@ -4,14 +4,14 @@ import {
   chartLook,
   PUBLIC_GUEST_LOOK_DEFAULTS,
 } from '../public/lib/look.js';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 const theme = { up: '#089981', down: '#f23645', bg: '#131722' };
 
 test('no settings follows the theme', () => {
   assert.deepEqual(chartLook(undefined, theme), {
     up: '#089981', down: '#f23645', bg: '#131722',
-    vertGrid: true, horzGrid: true, borders: false, wicks: true, priceLine: true, countdown: true,
+    vertGrid: false, horzGrid: false, borders: false, wicks: true, priceLine: true, countdown: true,
   });
 });
 
@@ -39,16 +39,17 @@ test('bad values fall back instead of breaking the chart', () => {
   const l = chartLook({ up: 'red;', bg: 'javascript:', grid: 'diagonal' }, theme);
   assert.equal(l.up, '#089981');
   assert.equal(l.bg, '#131722');
-  assert.equal(l.vertGrid && l.horzGrid, true);
+  assert.equal(l.vertGrid || l.horzGrid, false);
   assert.equal(chartLook({ grid: 'none' }, theme).vertGrid, false);
 });
 
-test("every chart keeps TradingView's attribution logo (Apache 2.0 NOTICE)", () => {
-  const dir = new URL("../public/js/", import.meta.url);
-  for (const f of readdirSync(dir).filter((n) => n.endsWith(".js"))) {
-    const src = readFileSync(new URL(f, dir), "utf8");
-    assert.doesNotMatch(src, /attributionLogo\s*:\s*false/, `${f} hides the attribution logo`);
-  }
+test("charts show the Quant View logo and Help retains the TradingView credit link", () => {
+  const chart = readFileSync(new URL("../public/js/chart.js", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../public/js/app.js", import.meta.url), "utf8");
+  const notice = readFileSync(new URL("../NOTICE", import.meta.url), "utf8");
+  assert.match(chart, /class="chart-credit-toggle"[\s\S]*?quant-view-logo\.png[\s\S]*?<span>Quant View<\/span>/);
+  assert.match(app, /Chart credits[\s\S]*?https:\/\/www\.tradingview\.com\//);
+  assert.match(notice, /TradingView Lightweight Charts/);
 });
 
 test("on a phone the top bar wraps so Indicators, Replay and every timeframe stay on screen", () => {

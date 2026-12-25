@@ -5,7 +5,7 @@ This product includes TradingView Lightweight Charts(TM)
 (public/vendor/lightweight-charts.standalone.production.js),
 Copyright (c) 2026 TradingView, Inc., licensed under the Apache License 2.0
 (public/vendor/lightweight-charts.LICENSE). https://www.tradingview.com/
-The chart keeps TradingView's attribution logo, as that licence asks.
+The app links to TradingView in Help under Chart credits.
 
 Quant View is an independent project. It is not affiliated with, endorsed by,
 or connected to TradingView, Inc. "TradingView" is a trademark of TradingView, Inc.

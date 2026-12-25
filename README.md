@@ -2,7 +2,7 @@
 
 **Live app:** [quant-view.onrender.com](https://quant-view.onrender.com) | **Created by:** Lefa Moopisa
 
-A free trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
+A free trading terminal for charts, 89 indicators, drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
 
 Local mode opens straight to the chart, with no login or sign-up page. It's one small Node.js app with no install step; watchlists, drawings, alerts and paper trading are saved on that computer in `data/`. Optional hosted accounts are off by default; see [Hosted accounts](docs/accounts.md).
 
@@ -36,6 +36,8 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 
 The free host sleeps after 15 minutes without visitors, so the first person back may wait about a minute. It has no persistent server disk; all shared indicator code is in this public repository. The public preview starts with the 714 Method timezones indicator, no gridlines, and teal/red candles with white borders and wicks. Its source is public and can be copied. Public guest mode disables alerts, CSV imports, private indicator editing, and PTQ connections; use the local app for those.
 
+**Install it on a phone.** Open [Quant View](https://quant-view.onrender.com) in your mobile browser. On Android, open Chrome's menu and choose **Install app** or **Add to Home screen**. On iPhone, open the site in Safari, tap **Share**, then choose **Add to Home Screen**. Launch from the new home-screen icon to use its app-style full-screen view. The first visit may take longer while Render's free service wakes up.
+
 ## What's in it
 
 | You get | Notes |
@@ -43,13 +45,13 @@ The free host sleeps after 15 minutes without visitors, so the first person back
 | 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, point & figure |
 | Gold chart | Shown as **GOLD**, using Binance's `PAXGUSDT` market data |
 | Any timeframe | 1m to 1M plus custom ones like 7m, 2h, 3D, 2W. 1-second bars on Binance crypto |
-| Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with symbol sync and crosshair sync |
+| Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with independently selectable timeframes, adjustable split sizes, shared drawings, symbol sync and crosshair sync |
 | 89 built-in indicators, no cap per chart | Moving averages, RSI, MACD, Bollinger, Ichimoku, Supertrend, VWAP and anchored VWAP, session, visible-range and fixed range (anchored) volume profiles, ADX, pivots, volume tools, candlestick patterns and more. Formulas follow the Pine Script reference |
-| Phone and lower-resource support | Touch-sized controls, a phone-friendly layout, and a 1,200-bar device limit on compact or lower-resource devices |
+| Phone and lower-resource support | Touch-sized controls, an installable home-screen app, a phone-friendly layout, and a 1,200-bar device limit on compact or lower-resource devices |
 | Indicators on indicators, any timeframe | Build one indicator on another's output (an SMA of RSI), or show a higher timeframe's value (daily RSI on a 1h chart) without look-ahead |
 | Volume profile | Visible-range, session and fixed range (anchored) profiles with point of control and value area |
 | Your own indicators | Write one in the Indicator editor tab, or ask your AI agent to add a file to `custom/` |
-| 13 drawing tools | Trend line, ray, extended line, horizontal line and ray, vertical line, parallel channel, rectangle, fib retracement, measure, long and short position, text. Position drawings start at 2R and highlight target and stop areas; drag the entry, target or stop boundary independently to adjust its price and risk/reward. Drag a drawing to move it or drag its endpoint dots to resize it; hold Shift for 45° steps and Ctrl (Cmd on Mac) to snap to a candle's open, high, low or close |
+| 12 drawing tools | Trend line, horizontal line and ray, vertical line, parallel channel, path, rectangle, Fibonacci retracement, measure, long and short position, and text. Position drawings show target and stop areas and can be resized by their handles. Measure shows price change, percentage, pips and bars. Fibonacci levels and candle colors can be customized. Use the drawing manager to select or remove a drawing, or clear them all |
 | Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. One alert can watch a single symbol or every symbol on a watchlist. Checked every 15 seconds on your machine. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
 | Strategy tester | Rule builder or JSON, fees and slippage, stop loss, take profit, trailing stop, long and short, equity curve, trade list, CSV export |
 | Bar replay | Pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Paper trade while it plays, in a separate practice account |
@@ -196,10 +198,10 @@ Quant View never sees your PTQ licence key or your exchange keys, never places a
 - Local mode runs on your computer. Close the laptop and local alerts stop.
 - No broker connection. Paper trading only, on purpose.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
-- No social feed, no mobile app, no cloud sync.
+- No social feed or cloud sync. The public app saves each visitor's charts and settings in that browser on that device.
 
 ## Licence and credits
 
-The app code is MIT. The no-gap candle indicator is adapted from echepata's Pine Script and is under the Mozilla Public License 2.0 (see its source notice). The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the chart keeps TradingView's attribution logo as its licence asks. Quant View isn't affiliated with or endorsed by TradingView, Inc. See `NOTICE`.
+The app code is MIT. The no-gap candle indicator is adapted from echepata's Pine Script and is under the Mozilla Public License 2.0 (see its source notice). The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the app links to TradingView under Help > Chart credits. Quant View isn't affiliated with or endorsed by TradingView, Inc. See `NOTICE`.
 
 Nothing here is financial advice.

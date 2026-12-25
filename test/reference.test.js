@@ -16,6 +16,7 @@ const bars = JSON.parse(
   readFileSync(new URL("./fixtures/btc-1d.json", import.meta.url), "utf8"),
 );
 const N = bars.length;
+const flowBars = bars.map((b, i) => ({ ...b, takerBuyVolume: b.volume * (i % 2 ? 0.7 : 0.3) }));
 const O = bars.map((b) => b.open),
   H = bars.map((b) => b.high),
   L = bars.map((b) => b.low);
@@ -139,6 +140,13 @@ const chopAngle = () => {
 
 // ---- TradingView's formulas, one per indicator ----
 const REF = {
+  "volume-delta": () => ({ delta: flowBars.map((b) => 2 * b.takerBuyVolume - b.volume) }),
+  "cumulative-volume-delta": () => {
+    let total = 0;
+    return { cvd: flowBars.map((b) => total += 2 * b.takerBuyVolume - b.volume) };
+  },
+  // The footprint consumes a trade stream, not a candle formula.
+  "volume-footprint": null,
   sma: () => ({ value: SMA(C, 20) }),
   ema: () => ({ value: EMA(C, 9) }),
   wma: () => ({ value: WMA(C, 20) }),
@@ -786,7 +794,7 @@ test("the reference covers every built-in indicator", () => {
 for (const [id, ref] of Object.entries(REF)) {
   if (!ref) continue;
   test(`${id} matches TradingView's formula on the last 400 bars`, () => {
-    const ours = compute(id, bars),
+    const ours = compute(id, ["volume-delta", "cumulative-volume-delta"].includes(id) ? flowBars : bars),
       theirs = ref();
     for (const [key, want] of Object.entries(theirs)) {
       const got = ours[key];

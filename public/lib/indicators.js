@@ -1,4 +1,5 @@
-// Technical indicators. Pure functions, no dependencies. Runs in the browser and in Node.
+// Technical indicators. Pure functions. Runs in the browser and in Node.
+import { takerDelta } from "./order-flow.js";
 // Formulas follow the Pine Script reference (ta.* functions) so values line up with
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
@@ -605,6 +606,27 @@ function maDef(id, name, fn, extraInputs = []) {
 }
 
 export const INDICATORS = [
+  {
+    id: "volume-delta", name: "Volume Delta (taker)", group: "Order flow", overlay: false,
+    orderFlow: true,
+    outputs: [hist("delta", "Delta", "#26a69a")],
+    calc(bars) {
+      const delta = takerDelta(bars);
+      return { delta, colors: delta.map((v) => v >= 0 ? "#26a69a" : "#ef5350") };
+    },
+  },
+  {
+    id: "cumulative-volume-delta", name: "Cumulative Volume Delta (taker)", group: "Order flow",
+    overlay: false, orderFlow: true,
+    outputs: [line("cvd", "CVD", "#26a69a")],
+    calc: (bars) => ({ cvd: takerDelta(bars, true) }),
+  },
+  {
+    id: "volume-footprint", name: "Volume Footprint", group: "Order flow", overlay: true,
+    orderFlow: true, orderFlowOverlay: "footprint",
+    inputs: [{ key: "rowSize", label: "Price per row (0 = auto)", type: "float", default: 0, min: 0 }],
+    outputs: [], calc: () => ({}),
+  },
   maDef("sma", "Moving Average (SMA)", (s, n) => sma(s, n)),
   maDef("ema", "Exponential Moving Average (EMA)", (s, n) => ema(s, n)),
   maDef("wma", "Weighted Moving Average (WMA)", (s, n) => wma(s, n)),

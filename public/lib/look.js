@@ -4,7 +4,7 @@ export const LOOK_DEFAULTS = {
   up: "",
   down: "",
   bg: "",
-  grid: "both",
+  grid: "none",
   borders: false,
   wicks: true,
   priceLine: true,
@@ -23,7 +23,7 @@ const GRIDS = ["both", "vert", "horz", "none"];
 export function chartLook(look = {}, theme = {}) {
   const l = { ...LOOK_DEFAULTS, ...look };
   const colour = (v, fallback) => (HEX.test(v || "") ? v : fallback);
-  const grid = GRIDS.includes(l.grid) ? l.grid : "both";
+  const grid = GRIDS.includes(l.grid) ? l.grid : "none";
   return {
     up: colour(l.up, theme.up),
     down: colour(l.down, theme.down),

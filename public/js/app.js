@@ -1,6 +1,7 @@
 import { api, download, esc, displayTicker, exchange } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
-import { TOOLS } from "./drawings.js";
+import { ChartGridResizer } from "./chart-grid.js";
+import { TOOLS, drawingStyle } from "./drawings.js";
 import {
   INDICATORS,
   BY_ID,
@@ -13,13 +14,15 @@ import {
   PUBLIC_GUEST_LOOK_DEFAULTS,
 } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { createDefaultPane } from "../lib/default-state.js";
+import { createDefaultPane, migrateVolumeIndicator, GOLD_SYMBOL } from "../lib/default-state.js";
 import { defaultBarCount } from "../lib/device-profile.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
+const FEATURED_INDICATORS = [
+  "custom:714-method-timezones", "custom:no-gaps-candles-colors", "volume", "ema", "rsi",
+];
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
-const GOLD_SYMBOL = "BINANCE:PAXGUSDT";
 const GUEST_STATE_KEY = "quant-view:public-guest-state:v1";
 const DEFAULT_WATCHLISTS = {
   Main: [GOLD_SYMBOL],
@@ -56,6 +59,7 @@ class App {
       $("#alertBtn").classList.add("hidden");
       $("#sideTabs [data-tab='alerts']")?.remove();
       $("#bottomTabs [data-tab='ptq']")?.remove();
+      $("#panelsMenu [data-panel='ptq']")?.remove();
     }
     let state = {};
     if (this.guestMode) {
@@ -109,7 +113,15 @@ class App {
         : {}),
       lockedSymbol: GOLD_SYMBOL,
     };
+    if (!savedSettings.gridDefaultMigrated) {
+      this.settings.look = { ...this.settings.look, grid: "none" };
+      this.settings.gridDefaultMigrated = true;
+    }
     this.state.settings = this.settings;
+    this.state.panes = this.state.panes.map((pane) => {
+      const migrated = migrateVolumeIndicator(pane, this.settings.volume, newUid);
+      return { ...migrated, indicators: (migrated.indicators || []).filter((i) => i.id !== "order-book-heatmap") };
+    });
     this.state.watchlists = { Main: [GOLD_SYMBOL] };
     this.state.activeWatchlist = "Main";
     if (this.settings.lockedSymbol) {
@@ -126,7 +138,6 @@ class App {
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     this.bindKeys();
-    this.showRibbon();
     if (!this.guestMode) this.listenAlerts();
     this.checkHealth();
     setInterval(() => this.checkHealth(), 60000);
@@ -160,17 +171,7 @@ class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
-    this.state.drawings[symbol] = items.map(
-      ({ id, type, points, text, color, rr, positionVersion }) => ({
-        id,
-        type,
-        points,
-        text,
-        color,
-        rr,
-        positionVersion,
-      }),
-    );
+    this.state.drawings[symbol] = structuredClone(items);
     for (const p of this.panes)
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));
@@ -226,8 +227,14 @@ class App {
       8: "1fr 1fr",
       16: "repeat(4, 1fr)",
     }[count];
-    grid.style.gridTemplateColumns = cols;
-    grid.style.gridTemplateRows = rows;
+    const [columnCount, rowCount] = layout === "2h" ? [1, 2] : count === 1 ? [1, 1] :
+      count === 2 ? [2, 1] : count === 3 || count === 4 ? [2, 2] :
+        count === 6 ? [3, 2] : count === 8 ? [4, 2] : [4, 4];
+    const savedSplits = this.state.gridSplits?.[String(layout)];
+    grid.style.gridTemplateColumns = savedSplits?.columns?.length === columnCount
+      ? savedSplits.columns.map((value) => `minmax(0, ${value}fr)`).join(" ") : cols;
+    grid.style.gridTemplateRows = savedSplits?.rows?.length === rowCount
+      ? savedSplits.rows.map((value) => `minmax(0, ${value}fr)`).join(" ") : rows;
     const cfgs = this.panes.length
       ? this.panes.map((p) => p.cfg)
       : this.state.panes;
@@ -241,13 +248,14 @@ class App {
       const base = cfgs[i] || {
         ...structuredClone(cfgs[0] || {}),
         tf: tfs[i % tfs.length],
-        indicators: [],
+        indicators: [{ uid: newUid(), id: "volume", params: { maLength: 0 } }],
+        volumeIndicatorMigrated: true,
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
       pane.load();
     }
-    [...grid.children].forEach((el) => {
+    [...grid.children].filter((el) => el.classList.contains("pane")).forEach((el) => {
       if (!this.panes.some((p) => p.el === el)) el.remove();
     });
     if (count === 3) this.panes[0].el.style.gridRow = "span 2";
@@ -255,6 +263,13 @@ class App {
     this.setActive(
       this.panes[Math.min(this.state.active ?? 0, count - 1)] || this.panes[0],
     );
+    this.gridResizer ||= new ChartGridResizer(grid, (split) => {
+      this.state.gridSplits ||= {};
+      this.state.gridSplits[split.layout] = { columns: split.columns, rows: split.rows };
+      this.persist();
+    });
+    this.gridResizer.setLayout(String(layout), savedSplits);
+    this.syncToolbar();
     $("#layoutSel").value = this.state.layout;
     if (save) this.persist();
   }
@@ -277,6 +292,44 @@ class App {
 
   // ---------- toolbar ----------
   buildToolbar() {
+    const mobileTf = $("#mobileTf");
+    mobileTf.onchange = (e) => this.setTf(e.target.value);
+    $("#mobileMenuBtn").onclick = () => this.openMobileMenu();
+    const fullscreenBtn = $("#fullscreenBtn");
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const manifestFullscreen = matchMedia("(display-mode: fullscreen)").matches;
+    fullscreenBtn.classList.toggle("hidden", manifestFullscreen);
+    const syncFullscreenButton = () => {
+      const active = !!fullscreenElement() || manifestFullscreen;
+      fullscreenBtn.setAttribute("aria-pressed", String(active));
+      fullscreenBtn.setAttribute("aria-label", active ? "Exit full screen" : "Enter full screen");
+      fullscreenBtn.title = active ? "Exit full screen" : "Enter full screen";
+      fullscreenBtn.innerHTML = active
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
+    };
+    fullscreenBtn.onclick = async () => {
+      try {
+        if (fullscreenElement()) {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen;
+          if (exit) await exit.call(document);
+          return;
+        }
+        const root = document.documentElement;
+        const enter = root.requestFullscreen || root.webkitRequestFullscreen;
+        if (!enter) return this.toast("Full screen mode isn't available in this browser.", "err");
+        await enter.call(root, { navigationUI: "hide" });
+      } catch {
+        this.toast("The browser couldn't enter full screen mode.", "err");
+      }
+    };
+    document.addEventListener("fullscreenchange", syncFullscreenButton);
+    document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
+    syncFullscreenButton();
+    const positionReplay = () => this.positionReplayControls();
+    window.addEventListener("resize", positionReplay);
+    $(".topbar").addEventListener("scroll", positionReplay, { passive: true });
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(positionReplay).observe($(".topbar"));
     const tfBox = $("#tfButtons");
     this.drawTfButtons();
     tfBox.onclick = (e) => {
@@ -333,11 +386,16 @@ class App {
       this.persist();
     };
     $("#replayBtn").onclick = () => {
+      if (this.replayPickPane) return this.setTool("cursor");
       if (this.active.replay) return this.active.stopReplay();
-      this.setTool("replay-pick");
-      this.toast("Click the bar you want replay to start from.");
+      this.active.beginReplayPick();
     };
     $("#alertBtn").onclick = () => this.panels.openAlertDialog();
+    $("#helpBtn").onclick = () => this.modal("Chart help", `<div class="drawing-settings">
+      <section><h3>Market tools</h3><p>Use Market heatmap for market changes and Order book for live bids and asks.</p><p>Book data requires a Binance spot symbol and a working connection.</p></section>
+      <section><h3>Replay</h3><p>Click Replay, then select a candle to start. The controls below the toolbar let you play, step or exit.</p></section>
+      <section><h3>Drawings</h3><p>Select Path and click to add points. Double-click or press Enter to finish. Double-click a drawing to open its settings.</p></section>
+      <section><h3>Chart credits</h3><p>Charts use <a class="link" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a>.</p></section></div>`);
     $("#logBtn").onclick = () => {
       this.active.cfg.log = !this.active.cfg.log;
       this.active.render(false);
@@ -383,8 +441,106 @@ class App {
     $("#tfCustom").placeholder = TF_QUICK.includes(p.cfg.tf) ? "7m" : p.cfg.tf;
     $("#tfCustom").classList.toggle("on", !TF_QUICK.includes(p.cfg.tf));
     $("#chartType").value = p.cfg.type;
+    const mobileTf = $("#mobileTf");
+    const mobileFrames = [...new Set([...TF_QUICK, ...(this.state.customTfs || []), p.cfg.tf])];
+    const frameKey = mobileFrames.join(",");
+    if (mobileTf.dataset.frames !== frameKey) {
+      mobileTf.replaceChildren(...mobileFrames.map((tf) => {
+        const option = document.createElement("option");
+        option.value = tf; option.textContent = tf;
+        return option;
+      }));
+      mobileTf.dataset.frames = frameKey;
+    }
+    mobileTf.value = p.cfg.tf;
+    for (const pane of this.panes) {
+      const select = pane.timeframeSelect;
+      if (!select) continue;
+      const frames = [...new Set([...TF_QUICK, ...(this.state.customTfs || []), pane.cfg.tf])];
+      const key = frames.join(",");
+      if (select.dataset.frames !== key) {
+        select.replaceChildren(...frames.map((tf) => {
+          const option = document.createElement("option");
+          option.value = tf;
+          option.textContent = tf;
+          return option;
+        }));
+        select.dataset.frames = key;
+      }
+      select.value = pane.cfg.tf;
+      select.setAttribute("aria-label", `Timeframe for ${displayTicker(pane.cfg.symbol)} chart`);
+      select.title = `Timeframe for ${displayTicker(pane.cfg.symbol)} chart`;
+    }
     $("#logBtn").classList.toggle("on", !!p.cfg.log);
-    $("#replayBtn").classList.toggle("on", !!p.replay);
+    $("#replayBtn").classList.toggle("on", !!(p.replay || p.replayPicking));
+    const controls = $("#replayControls"), bar = p.replay || p.replayPicking ? p.replayBar : null;
+    if (controls.firstElementChild !== (bar || null)) controls.replaceChildren(...(bar ? [bar] : []));
+    controls.classList.toggle("hidden", !bar);
+    this.positionReplayControls();
+    this.panels?.syncMarketTools?.();
+  }
+
+  openMobileMenu() {
+    const actions = [
+      ["replay", "Bar replay"], ["heatmap", "Market heatmap"], ["orderbook", "Order book"],
+      ["tester", "Strategy tester / backtesting"], ["paper", "Paper trading"],
+      ["screener", "Screener"], ["seasonals", "Seasonals"], ["financials", "Financials"],
+      ["editor", "Indicator editor"], ["side", "Watchlist and alerts"],
+      ["timeframe", "Custom timeframe"], ["settings", "Chart settings"],
+      ["theme", "Switch theme"], ["snapshot", "Download chart image"], ["csv", "Export chart data"],
+      ["log", "Toggle logarithmic scale"], ["help", "Help"],
+      ...(!this.guestMode ? [["alert", "Create alert"], ["ptq", "PTQ"]] : []),
+      ...(!this.settings.lockedSymbol ? [["compare", "Compare symbols"]] : []),
+      ...(this.accountMode ? [["signout", "Sign out"]] : []),
+    ];
+    const card = this.modal("Chart menu", `<div class="mobile-menu-actions">${actions.map(([id, label]) =>
+      `<button class="btn" data-mobile-action="${id}">${label}</button>`).join("")}</div>
+      <div class="row-flex"><label class="field">Chart type<select class="in" id="mobileChartType">${CHART_TYPES.map(([v, label]) =>
+        `<option value="${v}"${v === this.active.cfg.type ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+      <label class="field">Chart layout<select class="in" id="mobileLayout">${[...$("#layoutSel").options].map((o) =>
+        `<option value="${o.value}"${o.value === this.state.layout ? " selected" : ""}>${esc(o.textContent)}</option>`).join("")}</select></label></div>`);
+    card.querySelector("#mobileChartType").onchange = (e) => {
+      const select = $("#chartType");
+      select.value = e.target.value; select.dispatchEvent(new Event("change"));
+      this.closeModal();
+    };
+    card.querySelector("#mobileLayout").onchange = (e) => {
+      const select = $("#layoutSel");
+      select.value = e.target.value; select.dispatchEvent(new Event("change"));
+      this.closeModal();
+    };
+    card.querySelectorAll("[data-mobile-action]").forEach((button) => button.onclick = () => {
+      const action = button.dataset.mobileAction;
+      this.closeModal();
+      if (["heatmap", "orderbook", "tester", "paper", "screener", "seasonals", "financials", "editor", "ptq"].includes(action))
+        return this.panels?.showBottom(action, true);
+      if (action === "timeframe") {
+        const dialog = this.modal("Custom timeframe", '<label class="field">Timeframe<input class="in" id="mobileCustomTf" placeholder="e.g. 2h"></label><button class="btn primary" id="mobileApplyTf">Apply</button>');
+        const apply = () => {
+          try {
+            const tf = normTf(dialog.querySelector("#mobileCustomTf").value);
+            this.state.customTfs = keepTf(this.state.customTfs || [], tf, TF_QUICK);
+            this.drawTfButtons(); this.setTf(tf); this.closeModal();
+          } catch (err) { this.toast(err.message, "err"); }
+        };
+        dialog.querySelector("#mobileApplyTf").onclick = apply;
+        dialog.querySelector("#mobileCustomTf").onkeydown = (e) => { if (e.key === "Enter") apply(); };
+        return;
+      }
+      const id = { replay: "replayBtn", side: "sideBtn", settings: "settingsBtn", theme: "themeBtn", snapshot: "snapBtn", csv: "csvBtn", log: "logBtn", help: "helpBtn", alert: "alertBtn", compare: "compareBtn", signout: "signOutBtn" }[action];
+      if (id) $("#" + id).click();
+    });
+  }
+
+  positionReplayControls() {
+    const controls = $("#replayControls"), bar = controls.firstElementChild;
+    if (!bar || controls.classList.contains("hidden")) return;
+    const top = $(".topbar").getBoundingClientRect().bottom;
+    const frame = $("#mobileTf").offsetWidth ? $("#mobileTf") : $("#tfButtons");
+    const target = frame.getBoundingClientRect().left;
+    const maxLeft = Math.max(8, controls.clientWidth - bar.getBoundingClientRect().width - 8);
+    controls.style.setProperty("--replay-top", `${top + 4}px`);
+    controls.style.setProperty("--replay-left", `${Math.max(8, Math.min(target, maxLeft))}px`);
   }
 
   drawTfButtons() {
@@ -396,9 +552,11 @@ class App {
     this.syncToolbar();
   }
 
-  setTf(tf) {
-    this.active.cfg.tf = tf;
-    this.active.load();
+  setTf(tf, pane = this.active) {
+    if (!pane) return;
+    this.setActive(pane);
+    pane.cfg.tf = tf;
+    pane.load();
     this.syncToolbar();
     this.persist();
   }
@@ -406,7 +564,7 @@ class App {
   setSymbol(sym, pane = this.active) {
     if (this.settings.lockedSymbol && sym !== this.settings.lockedSymbol) {
       this.toast(
-        `This chart is locked to ${displayTicker(this.settings.lockedSymbol)}.`,
+        `Only the symbol is locked to ${displayTicker(this.settings.lockedSymbol)}. You can still change this chart's timeframe.`,
         "err",
       );
       return;
@@ -429,26 +587,25 @@ class App {
           `${i === 1 ? "<hr>" : ""}<button data-tool="${t.id}" title="${t.label}"><svg viewBox="0 0 24 24">${t.icon}</svg></button>`,
       ).join("") +
       `${this.guestMode ? "" : '<hr><button data-act="alert" title="Alert when price crosses the selected line"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/></svg></button>'}` +
-      '<button data-act="delete" title="Delete selected drawing (Delete key)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' +
-      '<button data-act="clear" title="Remove all drawings on this symbol"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+      '<button data-act="delete" title="Manage drawings"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>';
+
     bar.onclick = (e) => {
       const b = e.target.closest("button");
       if (!b) return;
       if (b.dataset.tool)
         this.setTool(this.tool === b.dataset.tool ? "cursor" : b.dataset.tool);
       if (b.dataset.act === "alert") this.alertOnSelectedDrawing();
-      if (b.dataset.act === "delete" && !this.active.deleteSelectedDrawing())
-        this.toast("Click a drawing first to select it.");
-      if (
-        b.dataset.act === "clear" &&
-        confirm(`Remove every drawing on ${displayTicker(this.active.cfg.symbol)}?`)
-      )
-        this.active.clearDrawings();
+      if (b.dataset.act === "delete") this.openDrawingManager(this.active);
     };
     this.setTool("cursor");
   }
 
   setTool(tool) {
+    if (this.replayPickPane && tool !== "replay-pick") {
+      const pane = this.replayPickPane;
+      this.replayPickPane = null;
+      pane.cancelReplayPick();
+    }
     this.tool = tool;
     document
       .querySelectorAll("#drawbar [data-tool]")
@@ -474,10 +631,174 @@ class App {
     $("#modalCard").innerHTML = "";
   }
 
+  openDrawingSettings(pane, drawing) {
+    const style = drawingStyle(drawing);
+    const rect = drawing.type === "rect";
+    const note = drawing.type === "text";
+    const position = ["long", "short"].includes(drawing.type);
+    const fib = drawing.type === "fib";
+    const color = (v, fallback = "#2962ff") => /^#[0-9a-f]{6}$/i.test(v || "") ? v : fallback;
+    const check = (key, title) => `<label class="field check-field"><input type="checkbox" data-style="${key}" ${style[key] ? "checked" : ""}>${title}</label>`;
+    const card = this.modal(`${TOOLS.find((t) => t.id === drawing.type)?.label || "Drawing"} settings`, `<div class="drawing-settings">
+      ${!note && !position ? `<section><h3>Line appearance</h3><div class="form-grid"><label class="field">Line / edge color<input type="color" data-color value="${color(drawing.color)}"></label>
+      <label class="field">Line width<select data-style="lineWidth">${[1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${v === style.lineWidth ? "selected" : ""}>${v}px</option>`).join("")}</select></label>
+      <label class="field">Line style<select data-style="lineStyle">${["solid", "dashed", "dotted"].map((v) => `<option value="${v}" ${v === style.lineStyle ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      ${drawing.type === "path" ? `<label class="field">Arrowheads<select data-style="arrowheads">${[["none", "None"], ["end", "End"]].map(([v, label]) => `<option value="${v}" ${v === style.arrowheads ? "selected" : ""}>${label}</option>`).join("")}</select></label>` : ""}</div></section>` : ""}
+      ${rect ? `<section><h3>Rectangle</h3><div class="form-grid">${check("borderVisible", "Show edges")}${check("fillVisible", "Show fill")}
+      <label class="field">Fill color<input type="color" data-style="fillColor" value="${color(style.fillColor)}"></label>
+      <label class="field">Fill opacity (%)<input type="number" min="0" max="100" data-style="fillOpacity" value="${Number(style.fillOpacity)}"></label>
+      ${check("extendLeft", "Extend left")}${check("extendRight", "Extend right")}</div></section>` : ""}
+      ${rect || note ? `<section><h3>Text</h3><div class="form-grid"><label class="field">Text color<input type="color" data-style="textColor" value="${color(style.textColor)}"></label>
+      <label class="field">Text size<input type="number" min="8" max="48" data-style="textSize" value="${Number(style.textSize)}"></label>
+      <label class="field">Text<textarea data-text rows="3" placeholder="${rect ? "Optional text inside the rectangle" : "Enter your note"}">${esc(drawing.text || "")}</textarea></label></div></section>` : ""}
+      ${position ? `<span class="hint-text">Drag the position's handles to adjust its entry, SL, TP or width.</span>` : ""}
+    </div>`, { foot: '<button class="btn" data-cancel>Cancel</button><button class="btn primary" data-apply>Apply</button>' });
+    if (fib) {
+      const section = document.createElement("section");
+      section.innerHTML = '<h3>Fibonacci levels</h3>' +
+        '<div class="fib-level-settings">' +
+        style.fibLevels.map((level) => {
+          const value = String(level.level);
+          return '<div class="fib-level-row">' +
+            '<label class="fib-level-toggle"><input type="checkbox" data-fib-visible="' + value + '"' +
+              (level.visible ? ' checked' : '') + '><span>' + value + '</span></label>' +
+            '<input type="color" data-fib-color="' + value + '" value="' + color(level.color) +
+              '" aria-label="' + value + ' level color">' +
+            '</div>';
+        }).join("") +
+        '</div><div class="form-grid fib-options">' +
+        '<label class="field">Label position<select data-fib-side>' +
+          '<option value="left"' + (style.fibLabelSide === "left" ? ' selected' : '') + '>Left</option>' +
+          '<option value="right"' + (style.fibLabelSide === "right" ? ' selected' : '') + '>Right</option>' +
+        '</select></label>' +
+        '<label class="field check-field"><input type="checkbox" data-fib-show-price' +
+          (style.fibShowPrice ? ' checked' : '') + '>Show price coordinates</label>' +
+        '</div>';
+      card.querySelector(".drawing-settings").append(section);
+    }
+    card.querySelector("[data-cancel]").onclick = () => this.closeModal();
+    card.querySelector("[data-apply]").onclick = () => {
+      if (!card.querySelector(".modal-body").querySelectorAll("input:invalid").length) {
+        const lineColor = card.querySelector("[data-color]");
+        if (lineColor) drawing.color = lineColor.value;
+        drawing.style = { ...style };
+        card.querySelectorAll("[data-style]").forEach((el) => {
+          drawing.style[el.dataset.style] = el.type === "checkbox" ? el.checked :
+            ["lineWidth", "fillOpacity", "textSize"].includes(el.dataset.style) ? Number(el.value) : el.value;
+        });
+        if (fib) {
+          drawing.style.fibLevels = style.fibLevels.map((level) => ({
+            level: level.level,
+            visible: card.querySelector('[data-fib-visible="' + level.level + '"]').checked,
+            color: card.querySelector('[data-fib-color="' + level.level + '"]').value,
+          }));
+          drawing.style.fibLabelSide = card.querySelector("[data-fib-side]").value;
+          drawing.style.fibShowPrice = card.querySelector("[data-fib-show-price]").checked;
+        }
+        const text = card.querySelector("[data-text]");
+        if (text) drawing.text = text.value;
+        pane.drawings.update();
+        this.saveDrawings(pane.cfg.symbol, pane.drawings.items);
+        this.closeModal();
+      } else card.querySelector(".modal-body").querySelector("input:invalid")?.reportValidity();
+    };
+    card.querySelector("[data-text]")?.focus();
+  }
+
+  openDrawingManager(pane = this.active) {
+    if (!pane) return;
+    const card = this.modal(
+      "Manage drawings",
+      '<p class="hint-text">Drawings on ' + esc(displayTicker(pane.cfg.symbol)) + '</p><div class="drawing-manager-list" data-drawing-list></div>',
+      { foot: '<button class="btn danger" data-delete-all>Delete all drawings</button><button class="btn" data-done>Done</button>' },
+    );
+    const list = card.querySelector("[data-drawing-list]");
+    const deleteAll = card.querySelector("[data-delete-all]");
+    const drawList = () => {
+      const counts = new Map();
+      const items = pane.drawings.items;
+      deleteAll.disabled = items.length === 0;
+      if (!items.length) {
+        list.innerHTML = '<p class="drawing-manager-empty">No drawings on this chart.</p>';
+        return;
+      }
+      list.innerHTML = items.map((item, index) => {
+        const base = TOOLS.find((tool) => tool.id === item.type)?.label || "Drawing";
+        const number = (counts.get(base) || 0) + 1;
+        counts.set(base, number);
+        return '<div class="drawing-manager-row">' +
+          '<button type="button" class="drawing-manager-name" data-select-drawing="' + index + '">' +
+            esc(base + ' ' + number) + '</button>' +
+          '<button type="button" class="drawing-manager-remove" data-remove-drawing="' + index +
+            '" title="Delete ' + esc(base + ' ' + number) + '" aria-label="Delete ' + esc(base + ' ' + number) + '">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' +
+          '</button></div>';
+      }).join("");
+    };
+    drawList();
+    card.querySelector("[data-done]").onclick = () => this.closeModal();
+    list.addEventListener("click", (event) => {
+      const remove = event.target.closest("[data-remove-drawing]");
+      if (remove) {
+        const item = pane.drawings.items[Number(remove.dataset.removeDrawing)];
+        if (!item) return;
+        pane.drawings.selected = item;
+        pane.deleteSelectedDrawing();
+        drawList();
+        return;
+      }
+      const select = event.target.closest("[data-select-drawing]");
+      if (!select) return;
+      const item = pane.drawings.items[Number(select.dataset.selectDrawing)];
+      if (!item) return;
+      this.setActive(pane);
+      pane.drawings.selected = item;
+      pane.drawings.update();
+      this.closeModal();
+    });
+    deleteAll.onclick = () => {
+      if (!pane.drawings.items.length) return;
+      if (!confirm('Remove every drawing on ' + displayTicker(pane.cfg.symbol) + '?')) return;
+      pane.clearDrawings();
+      drawList();
+    };
+  }
+
+  openCandlestickSettings(pane) {
+    const style = pane.candleStyleOptions();
+    const color = (value) => /^#[0-9a-f]{6}$/i.test(value || "") ? value : "#000000";
+    const field = (key, label) =>
+      '<label class="field">' + label + '<input type="color" data-candle="' + key + '" value="' +
+      color(style[key]) + '"></label>';
+    const body = '<div class="drawing-settings"><section><h3>Candle colors</h3><div class="form-grid">' +
+      field("upColor", "Up candle") + field("downColor", "Down candle") +
+      field("wickUpColor", "Up wick") + field("wickDownColor", "Down wick") +
+      field("borderUpColor", "Up border") + field("borderDownColor", "Down border") +
+      '</div><div class="candle-visibility">' +
+      '<label class="field check-field"><input type="checkbox" data-candle="wickVisible"' +
+        (style.wickVisible ? ' checked' : '') + '>Show wicks</label>' +
+      '<label class="field check-field"><input type="checkbox" data-candle="borderVisible"' +
+        (style.borderVisible ? ' checked' : '') + '>Show borders</label>' +
+      '</div></section></div>';
+    const card = this.modal("Candlestick settings", body, {
+      foot: '<button class="btn" data-cancel>Cancel</button><button class="btn primary" data-apply>Apply</button>',
+    });
+    card.querySelector("[data-cancel]").onclick = () => this.closeModal();
+    card.querySelector("[data-apply]").onclick = () => {
+      pane.cfg.candleStyle = { ...style };
+      card.querySelectorAll("[data-candle]").forEach((input) => {
+        pane.cfg.candleStyle[input.dataset.candle] =
+          input.type === "checkbox" ? input.checked : input.value;
+      });
+      pane.main.applyOptions(pane.candleStyleOptions());
+      this.persist();
+      this.closeModal();
+    };
+  }
   openSymbolSearch(initial = "", onPick = null, title = "Symbol search") {
     if (this.settings.lockedSymbol) {
       this.toast(
-        `This local chart is locked to ${displayTicker(this.settings.lockedSymbol)}.`,
+        `Only the symbol is locked to ${displayTicker(this.settings.lockedSymbol)}. You can still change this chart's timeframe.`,
         "err",
       );
       return;
@@ -570,19 +891,21 @@ class App {
     const draw = () => {
       const term = q.value.trim().toLowerCase();
       const groups = {};
+      const matches = (d) => {
+        const aliases = d.id === "custom:714-method-timezones" ? "7 14 7/14 7 man method time zones" : "";
+        return !term || `${d.name} ${d.id} ${d.group} ${aliases}`.toLowerCase().includes(term);
+      };
+      const featured = FEATURED_INDICATORS.map((id) => BY_ID[id]).filter((d) => d && matches(d));
       for (const d of INDICATORS) {
-        if (
-          term &&
-          !`${d.name} ${d.id} ${d.group}`.toLowerCase().includes(term)
-        )
-          continue;
+        if (FEATURED_INDICATORS.includes(d.id) || !matches(d)) continue;
         (groups[d.group || "Other"] ||= []).push(d);
       }
-      list.innerHTML = Object.entries(groups)
+      const row = (d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`;
+      list.innerHTML = (featured.length ? `<div class="group gold-text">Quant View defaults</div>${featured.map(row).join("")}` : "") + Object.entries(groups)
         .sort(([g1], [g2]) => (g2 === "Quant (bonus)") - (g1 === "Quant (bonus)"))
         .map(
           ([g, ds]) =>
-            `<div class="group ${g === "Quant (bonus)" ? "gold-text" : ""}">${esc(g)}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`).join("")}`,
+            `<div class="group ${g === "Quant (bonus)" ? "gold-text" : ""}">${esc(g)}</div>${ds.map(row).join("")}`,
         )
         .join("");
     };
@@ -604,7 +927,7 @@ class App {
         this.panels.showBottom("editor");
       };
     draw();
-    q.focus();
+    if (!matchMedia("(pointer: coarse)").matches) q.focus();
   }
 
   /** Wait for a click on the chart and anchor indicator `uid` there (Anchored VWAP). Escape keeps the current anchor. */
@@ -645,7 +968,7 @@ class App {
       .join("");
     const card = this.modal(
       def.name,
-      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
+      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}${def.orderFlowOverlay ? "" : `<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label>`}</div>${def.orderFlowOverlay ? '<p class="hint-text">Uses the chart timeframe. Footprints contain recent and live trades.</p>' : '<p class="hint-text">A higher timeframe shows its value once each of its bars has closed.</p>'}${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
       {
         foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Apply</button>',
       },
@@ -666,7 +989,7 @@ class App {
       card.querySelectorAll("[data-c]").forEach((el) => {
         ind.colors[el.dataset.c] = el.value;
       });
-      ind.tf = card.querySelector("[data-tf]").value || undefined;
+      ind.tf = card.querySelector("[data-tf]")?.value || undefined;
       this.closeModal();
       pane.render(false);
       this.persist();
@@ -694,7 +1017,6 @@ class App {
       `<div class="form-grid">
       <label class="field">Bars to load per chart<input id="sBars" type="number" min="200" max="${MAX_BARS}" step="100" value="${s.bars}"></label>
       <label class="field">Time axis<select id="sUtc"><option value="0" ${!s.utc ? "selected" : ""}>My local time</option><option value="1" ${s.utc ? "selected" : ""}>UTC</option></select></label>
-      <label class="field">Volume on the price chart<select id="sVol"><option value="1" ${s.volume ? "selected" : ""}>Show</option><option value="0" ${!s.volume ? "selected" : ""}>Hide</option></select></label>
       <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
       <label class="field">Latest candles<select id="sCentre"><option value="0" ${!s.centreLast ? "selected" : ""}>At the right edge</option><option value="35" ${s.centreLast ? "selected" : ""}>Last 35 in the centre</option></select></label>
       <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
@@ -734,7 +1056,6 @@ class App {
       Object.assign(s, {
         bars: Math.max(200, Math.min(MAX_BARS, Number($("#sBars").value) || 3000)),
         utc: $("#sUtc").value === "1",
-        volume: $("#sVol").value === "1",
         stayInDrawMode: $("#sStay").value === "1",
         syncCrosshair: $("#sSync").value === "1",
         centreLast: Number($("#sCentre").value) || 0,
@@ -828,6 +1149,10 @@ class App {
       const typing = /INPUT|TEXTAREA|SELECT/.test(
         document.activeElement?.tagName,
       );
+      if (!typing && e.key === "Enter" && this.tool === "path" && this.active?.finishPath()) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape") {
         if (!$("#modal").classList.contains("hidden")) return this.closeModal();
         if (this.tool !== "cursor") return this.setTool("cursor");
@@ -898,21 +1223,6 @@ class App {
     this.panels?.onReplayChange?.();
   }
 
-  // The Academy ribbon: hidden for a week after it's closed.
-  showRibbon() {
-    const el = $("#ribbon");
-    let hiddenUntil = 0;
-    try { hiddenUntil = Number(localStorage.getItem("qt-ribbon-hidden-until")) || 0; } catch { /* storage off */ }
-    if (Date.now() < hiddenUntil) return;
-    el.classList.remove("hidden");
-    document.body.classList.add("has-ribbon");
-    el.querySelector(".ribbon-x").onclick = () => {
-      el.classList.add("hidden");
-      document.body.classList.remove("has-ribbon");
-      try { localStorage.setItem("qt-ribbon-hidden-until", String(Date.now() + 7 * 86400e3)); } catch { /* storage off */ }
-    };
-  }
-
   // ---------- prices, alerts, status ----------
   onPrice(symbol, price) {
     this.prices[symbol] = price;
@@ -977,6 +1287,7 @@ class App {
   }
 
   toast(text, kind = "", ms = 3500) {
+    if (kind !== "err" && kind !== "alert") return;
     const el = document.createElement("div");
     el.className = `toast ${kind}`;
     el.textContent = text;

@@ -46,7 +46,7 @@ test('the page says so when the chart library is blocked or the file is opened d
     vm.runInNewContext(script, { window, document, location: { protocol } });
     return added;
   };
-  assert.match(run({})[0].textContent, /ad blocker/);
+  assert.match(run({})[0].textContent, /Reload the page/);
   assert.equal(run({ LightweightCharts: {} }).length, 0);
   assert.match(run({}, 'file:')[0].textContent, /start\.command/);
 });

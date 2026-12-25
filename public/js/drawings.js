@@ -10,18 +10,6 @@ export const TOOLS = [
     icon: '<path d="M4 19L20 5"/><circle cx="4" cy="19" r="1.6"/><circle cx="20" cy="5" r="1.6"/>',
   },
   {
-    id: "ray",
-    label: "Ray",
-    points: 2,
-    icon: '<path d="M4 19L21 4"/><circle cx="4" cy="19" r="1.6"/><circle cx="11" cy="13" r="1.6"/>',
-  },
-  {
-    id: "extended",
-    label: "Extended line",
-    points: 2,
-    icon: '<path d="M2 21L22 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="16" cy="9" r="1.6"/>',
-  },
-  {
     id: "hline",
     label: "Horizontal line",
     points: 1,
@@ -46,6 +34,12 @@ export const TOOLS = [
     icon: '<path d="M3 15L15 5M9 21l12-10"/>',
   },
   {
+    id: "path",
+    label: "Path",
+    points: Infinity,
+    icon: '<path d="M3 18l5-9 5 6 8-11"/><circle cx="3" cy="18" r="1.5"/><circle cx="8" cy="9" r="1.5"/><circle cx="13" cy="15" r="1.5"/><circle cx="21" cy="4" r="1.5"/>',
+  },
+  {
     id: "rect",
     label: "Rectangle",
     points: 2,
@@ -66,13 +60,13 @@ export const TOOLS = [
   {
     id: "long",
     label: "Long position",
-    points: 2,
+    points: 1,
     icon: '<rect x="4" y="5" width="16" height="7" fill="currentColor" fill-opacity=".25"/><rect x="4" y="12" width="16" height="7"/>',
   },
   {
     id: "short",
     label: "Short position",
-    points: 2,
+    points: 1,
     icon: '<rect x="4" y="5" width="16" height="7"/><rect x="4" y="12" width="16" height="7" fill="currentColor" fill-opacity=".25"/>',
   },
   {
@@ -115,6 +109,81 @@ const COLORS = {
   down: "rgba(242,54,69,",
 };
 
+export function positionSpan(entryX, endX) {
+  const end = entryX + (endX < entryX ? -1 : 1) * Math.max(Math.abs(endX - entryX), 40);
+  return { left: Math.min(entryX, end), right: Math.max(entryX, end), end };
+}
+
+export function drawingStyle(d) {
+  const style = {
+    lineWidth: 2, lineStyle: "solid", arrowheads: "none", borderVisible: true, fillVisible: true,
+    fillOpacity: 12, fillColor: d.color || "#2962ff", extendLeft: false, extendRight: false,
+    textColor: d.color || "#2962ff", textSize: 13, ...d.style,
+  };
+  if (d.type === "path" && !["none", "end"].includes(style.arrowheads)) style.arrowheads = "none";
+  if (d.type === "fib") {
+    const saved = Array.isArray(style.fibLevels) ? style.fibLevels : [];
+    const fallback = /^#[0-9a-f]{6}$/i.test(d.color || "") ? d.color : COLORS.fib;
+    style.fibLevels = FIB_LEVELS.map((level) => {
+      const item = saved.find((entry) => Number(entry.level) === level);
+      const color = /^#[0-9a-f]{6}$/i.test(item?.color || "") ? item.color : fallback;
+      return { level, visible: item?.visible !== false, color };
+    });
+    style.fibLabelSide = style.fibLabelSide === "right" ? "right" : "left";
+    style.fibShowPrice = style.fibShowPrice !== false;
+  }
+  return style;
+}
+
+export function pipSize(symbol) {
+  const code = String(symbol || "").split(":").at(-1).replace(/[^a-z]/gi, "").toUpperCase();
+  if (code.includes("XAU") || code.includes("GOLD") || code.includes("PAXG")) return 0.01;
+  if (/^[A-Z]{6}$/.test(code)) return code.endsWith("JPY") ? 0.01 : 0.0001;
+  return 0.01;
+}
+
+// Screen-space arrowheads follow the first and last nonzero path segments.
+export function pathArrowSegments(points, mode, width = 2) {
+  const result = [];
+  const add = (tip, inside) => {
+    const angle = Math.atan2(tip.y - inside.y, tip.x - inside.x);
+    const length = 9 + Math.max(1, width) * 1.5;
+    const wing = (offset) => ({ x: tip.x - length * Math.cos(angle + offset), y: tip.y - length * Math.sin(angle + offset) });
+    result.push([wing(Math.PI / 6), tip, wing(-Math.PI / 6)]);
+  };
+  if (points.length < 2) return result;
+  const first = points[0], last = points.at(-1);
+  const different = (a, b) => a.x !== b.x || a.y !== b.y;
+  if (mode === "start" || mode === "both") {
+    const next = points.find((p) => different(p, first));
+    if (next) add(first, next);
+  }
+  if (mode === "end" || mode === "both") {
+    const previous = [...points].reverse().find((p) => different(p, last));
+    if (previous) add(last, previous);
+  }
+  return result;
+}
+
+export function rectangleBounds(a, b, style, width) {
+  return {
+    left: style.extendLeft ? 0 : Math.min(a.x, b.x),
+    right: style.extendRight ? width : Math.max(a.x, b.x),
+    top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y),
+  };
+}
+
+export function moveRectangleHandle(d, handle, p) {
+  if (handle === 0 || handle === 1) d.points[handle] = p;
+  else if (handle === 2) {
+    d.points[0] = { ...d.points[0], time: p.time };
+    d.points[1] = { ...d.points[1], price: p.price };
+  } else if (handle === 3) {
+    d.points[1] = { ...d.points[1], time: p.time };
+    d.points[0] = { ...d.points[0], price: p.price };
+  }
+}
+
 export function positionLevels(drawing) {
   const [entry, stopPoint, targetPoint] = drawing.points;
   const direction = drawing.type === "long" ? 1 : -1;
@@ -134,6 +203,75 @@ export function positionLevels(drawing) {
     target,
     rr: ((target - entry.price) * direction) / risk,
   };
+}
+
+// A position is placed with one click. Its price levels stay fixed until edited.
+export function createPositionDrawing(type, entry, endTime, risk, id) {
+  const direction = type === "long" ? 1 : -1;
+  return {
+    id, type, positionVersion: 1,
+    points: [
+      { ...entry },
+      { time: endTime, price: entry.price - direction * risk },
+      { time: endTime, price: entry.price + direction * risk * 2 },
+    ],
+  };
+}
+
+// Find the first post-entry candle that reaches a level. OHLC cannot always
+// establish which level came first when both occur in the same candle.
+export function positionOutcome(drawing, bars, count = bars.length) {
+  if (!["long", "short"].includes(drawing.type) || drawing.points.length < 2 || !count) return null;
+  const [entry, end] = drawing.points;
+  if (end.time <= entry.time) return null;
+  const { stop, target } = positionLevels(drawing);
+  const nearest = (time) => {
+    let lo = 0, hi = count;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time < time) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === count) return count - 1;
+    if (lo > 0 && time - bars[lo - 1].time <= bars[lo].time - time) return lo - 1;
+    return lo;
+  };
+  // Never attach a future drawing to the last available candle.
+  if (entry.time > bars[count - 1].time || end.time < bars[0].time) return null;
+  const first = nearest(entry.time);
+  let lo = 0, hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].time <= end.time) lo = mid + 1;
+    else hi = mid;
+  }
+  const last = lo - 1;
+  if (last < first) return null;
+  let entered = -1;
+  const long = drawing.type === "long";
+  for (let i = first; i <= last; i++) {
+    const bar = bars[i];
+    if (![bar.open, bar.high, bar.low, bar.close].every(Number.isFinite)) continue;
+    if (entered < 0) {
+      if (bar.low <= entry.price && bar.high >= entry.price) entered = i;
+      // The entry candle's intrabar ordering is unknown.
+      continue;
+    }
+    const targetHit = long ? bar.high >= target : bar.low <= target;
+    const stopHit = long ? bar.low <= stop : bar.high >= stop;
+    if (!targetHit && !stopHit) continue;
+    const openTarget = long ? bar.open >= target : bar.open <= target;
+    const openStop = long ? bar.open <= stop : bar.open >= stop;
+    const kind = openTarget ? "target" : openStop ? "stop" :
+      targetHit && stopHit ? "both" : targetHit ? "target" : "stop";
+    return {
+      kind, entryTime: bars[entered].time, time: bar.time,
+      price: kind === "target" ? target : kind === "stop" ? stop : entry.price,
+    };
+  }
+  if (entered < 0) return null;
+  const bar = bars[last];
+  return { kind: "open", entryTime: bars[entered].time, time: bar.time, price: bar.close };
 }
 
 export function withPositionTarget(drawing) {
@@ -161,6 +299,19 @@ export function movePositionHandle(drawing, handle, point, keepTime = false) {
     drawing.points[handle] = point;
     return;
   }
+  if (handle === 3 && drawing.points[2]) {
+    drawing.points[1] = { ...drawing.points[1], time: point.time };
+    drawing.points[2] = { ...drawing.points[2], time: point.time };
+    return;
+  }
+  const direction = drawing.type === "long" ? 1 : -1;
+  const [entry, stopPoint, targetPoint] = drawing.points;
+  if (handle === 0 && (
+    (point.price - stopPoint.price) * direction <= 0 ||
+    (targetPoint && (targetPoint.price - point.price) * direction <= 0)
+  )) return;
+  if (handle === 1 && (entry.price - point.price) * direction <= 0) return;
+  if (handle === 2 && (point.price - entry.price) * direction <= 0) return;
   drawing.positionVersion = 1;
   if (handle === 2 && drawing.points[1]) {
     drawing.points[2] = { ...point, time: drawing.points[1].time };
@@ -178,8 +329,10 @@ export class DrawingLayer {
     this.items = [];
     this.temp = null;
     this.selected = null;
+    this.hovered = null;
     this.indicatorRays = [];
     this.indicatorVerticals = [];
+    this.positionCache = new WeakMap();
     this._view = {
       zOrder: () => "top",
       renderer: () => ({
@@ -189,6 +342,14 @@ export class DrawingLayer {
           ),
       }),
     };
+  }
+
+  get selected() {
+    return this._selected;
+  }
+  set selected(drawing) {
+    this._selected = drawing;
+    this.pane.onDrawingSelectionChanged?.(drawing);
   }
 
   // --- ISeriesPrimitive ---
@@ -207,6 +368,12 @@ export class DrawingLayer {
     this.requestUpdate?.();
   }
 
+  setHovered(drawing) {
+    if (this.hovered === drawing) return;
+    this.hovered = drawing;
+    this.update();
+  }
+
   x(t) {
     return this.pane.timeToX(t);
   }
@@ -216,6 +383,7 @@ export class DrawingLayer {
 
   setItems(items) {
     this.items = (items || []).map(withPositionTarget);
+    this.hovered = null;
     this.selected = null;
     this.update();
   }
@@ -231,10 +399,13 @@ export class DrawingLayer {
     ctx.font = "11px -apple-system, Segoe UI, Roboto, sans-serif";
     this.drawIndicatorLines(ctx, size);
     for (const d of [...this.items, ...(this.temp ? [this.temp] : [])]) {
+      ctx.save();
       try {
         this.drawOne(ctx, size, d, d === this.selected || d === this.temp);
       } catch {
         /* off-screen */
+      } finally {
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -270,6 +441,22 @@ export class DrawingLayer {
     ctx.restore();
   }
 
+  outcomeFor(d) {
+    const data = this.pane.positionBars?.();
+    if (!data?.count) return null;
+    const { bars, count } = data;
+    const last = bars[count - 1];
+    const signature = [
+      d.type, ...d.points.flatMap((p) => [p.time, p.price]),
+      d.positionVersion, count, last.time, last.open, last.high, last.low, last.close,
+    ].join("|");
+    const cached = this.positionCache.get(d);
+    if (cached?.bars === bars && cached.signature === signature) return cached.outcome;
+    const outcome = positionOutcome(d, bars, count);
+    this.positionCache.set(d, { bars, signature, outcome });
+    return outcome;
+  }
+
   drawOne(ctx, size, d, active) {
     const pts = d.points.map((p) => ({
       x: this.x(p.time),
@@ -278,10 +465,11 @@ export class DrawingLayer {
     }));
     if (pts.some((p) => p.x == null || p.y == null)) return;
     const color = d.color || COLORS.line;
+    const style = drawingStyle(d);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = active ? 2 : 1.5;
-    ctx.setLineDash([]);
+    ctx.lineWidth = style.lineWidth;
+    ctx.setLineDash(style.lineStyle === "dashed" ? [6, 4] : style.lineStyle === "dotted" ? [2, 3] : []);
     const [a, b, c] = pts;
     const line = (x1, y1, x2, y2) => {
       ctx.beginPath();
@@ -328,6 +516,22 @@ export class DrawingLayer {
       case "trend":
         line(a.x, a.y, b.x, b.y);
         break;
+      case "path":
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.save();
+        ctx.setLineDash([]);
+        for (const head of pathArrowSegments(pts, style.arrowheads, style.lineWidth)) {
+          ctx.beginPath();
+          ctx.moveTo(head[0].x, head[0].y);
+          ctx.lineTo(head[1].x, head[1].y);
+          ctx.lineTo(head[2].x, head[2].y);
+          ctx.stroke();
+        }
+        ctx.restore();
+        break;
       case "ray": {
         const [p, q] = extend(a, b, false);
         line(p.x, p.y, q.x, q.y);
@@ -368,26 +572,52 @@ export class DrawingLayer {
         break;
       }
       case "rect": {
-        ctx.globalAlpha = 0.12;
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        ctx.globalAlpha = 1;
-        ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        const { left, right, top, bottom } = rectangleBounds(a, b, style, size.width);
+        if (right < left) break;
+        if (style.fillVisible) {
+          ctx.fillStyle = style.fillColor;
+          ctx.globalAlpha = Math.max(0, Math.min(100, style.fillOpacity)) / 100;
+          ctx.fillRect(left, top, right - left, bottom - top);
+          ctx.globalAlpha = 1;
+        }
+        if (style.borderVisible) {
+          line(left, top, right, top);
+          line(left, bottom, right, bottom);
+          if (!style.extendLeft) line(left, top, left, bottom);
+          if (!style.extendRight) line(right, top, right, bottom);
+        }
+        if (d.text && right > left && bottom > top) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(left + 3, top + 3, Math.max(0, right - left - 6), Math.max(0, bottom - top - 6));
+          ctx.clip();
+          ctx.fillStyle = style.textColor;
+          ctx.font = `${style.textSize}px -apple-system, Segoe UI, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const lines = String(d.text).split("\n");
+          lines.forEach((text, i) => ctx.fillText(text, (left + right) / 2,
+            (top + bottom) / 2 + (i - (lines.length - 1) / 2) * (style.textSize + 2), Math.max(1, right - left - 10)));
+          ctx.restore();
+        }
         break;
       }
       case "fib": {
         const x1 = Math.min(a.x, b.x),
           x2 = Math.max(a.x, b.x);
-        ctx.strokeStyle = d.color || COLORS.fib;
-        for (const lv of FIB_LEVELS) {
-          const p = b.price + (a.price - b.price) * lv;
+        for (const item of style.fibLevels) {
+          if (!item.visible) continue;
+          const p = b.price + (a.price - b.price) * item.level;
           const y = this.y(p);
           if (y == null) continue;
-          ctx.globalAlpha = lv === 0.5 || lv === 0.618 ? 1 : 0.7;
+          ctx.strokeStyle = item.color;
           line(x1, y, x2, y);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = d.color || COLORS.fib;
-          label(`${lv} (${price(p)})`, x1 + 2, y - 8);
+          ctx.fillStyle = item.color;
+          const text = style.fibShowPrice ? String(item.level) + " (" + price(p) + ")" : String(item.level);
+          if (style.fibLabelSide === "right") label(text, x2 - 2, y - 8, "right");
+          else label(text, x1 + 2, y - 8);
         }
+        ctx.strokeStyle = d.color || COLORS.fib;
         ctx.setLineDash([3, 3]);
         line(a.x, a.y, b.x, b.y);
         ctx.setLineDash([]);
@@ -404,9 +634,11 @@ export class DrawingLayer {
         );
         const diff = b.price - a.price,
           pct = (diff / a.price) * 100;
+        const pips = Math.round(diff / pipSize(this.pane.cfg?.symbol));
+        const pipLabel = (pips >= 0 ? "+" : "") + pips + " pips";
         ctx.fillStyle = (up ? COLORS.up : COLORS.down) + "1)";
         label(
-          `${diff >= 0 ? "+" : ""}${price(diff)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)  ${bars} bars`,
+          (diff >= 0 ? "+" : "") + price(diff) + " (" + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%)  " + pipLabel + "  " + bars + " bars",
           (a.x + b.x) / 2,
           b.y + (up ? -14 : 14),
           "center",
@@ -416,67 +648,177 @@ export class DrawingLayer {
       }
       case "long":
       case "short": {
+        const showDetails = active || d === this.hovered;
         const { stop, target, rr } = positionLevels(d);
-        const dir = d.type === "long" ? 1 : -1;
-        const ys = this.y(stop),
-          yt = this.y(target);
-        const x1 = Math.min(a.x, b.x),
-          w = Math.max(Math.abs(b.x - a.x), 40);
-        ctx.fillStyle = COLORS.up + "0.28)";
-        ctx.fillRect(x1, a.y, w, yt - a.y);
-        ctx.fillStyle = COLORS.down + "0.28)";
-        ctx.fillRect(x1, a.y, w, ys - a.y);
-        ctx.strokeStyle = "#787b86";
-        line(x1, a.y, x1 + w, a.y);
-        ctx.fillStyle = COLORS.up + "1)";
-        label(
-          `Target ${price(target)} (${(((target - a.price) / a.price) * 100 * dir).toFixed(2)}%)`,
-          x1 + w / 2,
-          yt + (dir > 0 ? 10 : -10),
-          "center",
-          COLORS.up + "0.9)",
-        );
-        label(
-          `Stop ${price(stop)} (${(((a.price - stop) / a.price) * 100 * dir).toFixed(2)}%)`,
-          x1 + w / 2,
-          ys + (dir > 0 ? -10 : 10),
-          "center",
-          COLORS.down + "0.9)",
-        );
-        ctx.fillStyle = "#787b86";
-        label(
-          `Entry ${price(a.price)}  R:R ${rr.toFixed(1)}`,
-          x1 + 4,
-          a.y - 9,
-        );
+        const ys = this.y(stop);
+        const yt = this.y(target);
+        if (ys == null || yt == null) break;
+        const span = positionSpan(a.x, b.x);
+        const { left, right } = span;
+        const width = right - left;
+        const zone = (y, fill, border) => {
+          ctx.fillStyle = fill;
+          ctx.fillRect(left, Math.min(a.y, y), width, Math.abs(y - a.y));
+          ctx.strokeStyle = border;
+          ctx.lineWidth = 1;
+          line(left, y, right, y);
+          line(left, a.y, left, y);
+          line(right, a.y, right, y);
+        };
+        zone(yt, "rgba(76,175,80,0.18)", "rgba(76,175,80,0.5)");
+        zone(ys, "rgba(239,83,80,0.18)", "rgba(239,83,80,0.5)");
+
+        const outcome = this.outcomeFor(d);
+        if (outcome) {
+          const start = this.x(outcome.entryTime);
+          const end = this.x(outcome.time);
+          const hitY = this.y(outcome.price);
+          if (start != null && end != null && hitY != null) {
+            const from = Math.max(left, Math.min(right, start));
+            const to = Math.max(left, Math.min(right, end));
+            const hitLevels = outcome.kind === "both" ? [yt, ys] :
+              outcome.kind === "target" ? [yt] : outcome.kind === "stop" ? [ys] : [];
+            for (const level of hitLevels) {
+              ctx.fillStyle = outcome.kind === "both" ? "rgba(255,183,77,0.22)" :
+                outcome.kind === "target" ? "rgba(129,199,132,0.25)" : "rgba(239,83,80,0.25)";
+              ctx.fillRect(Math.min(from, to), Math.min(a.y, level), Math.abs(to - from), Math.abs(level - a.y));
+              ctx.strokeStyle = outcome.kind === "both" ? "#ffb74d" :
+                outcome.kind === "target" ? "#66bb6a" : "#ef5350";
+              ctx.lineWidth = 1;
+              line(to, a.y, to, level);
+            }
+            ctx.strokeStyle = "rgba(178,181,190,0.8)";
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 4]);
+            line(from, a.y, to, hitY);
+            ctx.setLineDash([]);
+            if (showDetails && (outcome.kind === "target" || outcome.kind === "stop")) {
+              ctx.beginPath();
+              ctx.arc(to, hitY, 3, 0, Math.PI * 2);
+              ctx.fillStyle = outcome.kind === "target" ? "#66bb6a" : "#ef5350";
+              ctx.fill();
+            }
+          }
+        }
+
+        // The entry is the shared boundary between the two shaded areas.
+        ctx.strokeStyle = "#b2b5be";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        line(left, a.y, right, a.y);
+        ctx.setLineDash([]);
+
+        if (!showDetails) break;
+        const percent = (v, sign) => a.price === 0 ? "" :
+          " (" + sign + (Math.abs((v - a.price) / a.price) * 100).toFixed(2) + "%)";
+        const occupied = [];
+        const positionLabel = (text, desiredY, background) => {
+          const halfWidth = Math.min((ctx.measureText(text).width + 10) / 2, size.width / 2);
+          const x = Math.max(halfWidth, Math.min(left + width / 2, size.width - halfWidth));
+          const clampY = (y) => Math.max(10, Math.min(size.height - 10, y));
+          const candidates = [
+            clampY(desiredY), 10, size.height - 10,
+            ...occupied.flatMap((y) => [y - 20, y + 20]),
+          ].filter((y) => y >= 10 && y <= size.height - 10 &&
+            occupied.every((other) => Math.abs(other - y) >= 19));
+          const y = candidates.sort((a, b) => Math.abs(a - desiredY) - Math.abs(b - desiredY))[0] ?? clampY(desiredY);
+          occupied.push(y);
+          label(text, x, y, "center", background);
+        };
+        const targetAbove = yt < a.y;
+        positionLabel("TP " + price(target) + percent(target, "+"),
+          yt + (targetAbove ? -11 : 11), "rgba(8,122,104,0.96)");
+        positionLabel("SL " + price(stop) + percent(stop, "-"),
+          ys + (targetAbove ? 11 : -11), "rgba(190,40,54,0.96)");
+        const status = outcome?.kind === "target" ? " | TP hit" :
+          outcome?.kind === "stop" ? " | SL hit" :
+          outcome?.kind === "both" ? " | Both hit, order unknown" : "";
+        positionLabel("Entry " + price(a.price) + "  |  R:R " + rr.toFixed(2) + status,
+          a.y - 11, outcome?.kind === "target" ? "rgba(8,122,104,0.96)" :
+            outcome?.kind === "stop" ? "rgba(190,40,54,0.96)" :
+            outcome?.kind === "both" ? "rgba(133,87,23,0.96)" : "rgba(55,61,73,0.96)");
         break;
       }
       case "text": {
-        ctx.font = "13px -apple-system, Segoe UI, Roboto, sans-serif";
-        label(d.text || "Note", a.x, a.y, "left", d.color || COLORS.line);
+        ctx.font = `${style.textSize}px -apple-system, Segoe UI, Roboto, sans-serif`;
+        ctx.fillStyle = style.textColor;
+        label(d.text || "Note", a.x, a.y);
         break;
       }
       default:
         break;
     }
-    if (active) {
-      ctx.fillStyle = "#fff";
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      for (const p of pts) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+    if (active || (d === this.hovered && ["long", "short"].includes(d.type))) {
+      if (["long", "short"].includes(d.type)) {
+        const end = positionSpan(a.x, b.x).end;
+        const { stop, target } = positionLevels(d);
+        const handles = [
+          { x: a.x, y: a.y, round: true }, { x: end, y: a.y },
+          { x: a.x, y: this.y(stop) }, { x: a.x, y: this.y(target) },
+        ];
+        ctx.fillStyle = "#171b24";
+        ctx.strokeStyle = "#2962ff";
+        ctx.lineWidth = 1.5;
+        for (const h of handles) {
+          if (h.y == null) continue;
+          if (h.round) {
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.fillRect(h.x - 4, h.y - 4, 8, 8);
+            ctx.strokeRect(h.x - 4, h.y - 4, 8, 8);
+          }
+        }
+      } else if (d.type === "rect") {
+        ctx.fillStyle = "#fff";
+        ctx.strokeStyle = "#2962ff";
+        for (const p of [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }]) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = "#fff";
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        for (const p of pts) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     }
   }
 
   // Index of the drawing's point under (x, y), or -1, for resizing by its handles.
   handleAt(d, x, y) {
-    return d.points.findIndex(
-      (p) => Math.hypot(this.x(p.time) - x, this.y(p.price) - y) <= 7,
-    );
+    if (d.type === "rect" && d.points.length >= 2) {
+      const [a, b] = d.points.map((p) => ({ x: this.x(p.time), y: this.y(p.price) }));
+      if (a.x == null || a.y == null || b.x == null || b.y == null) return -1;
+      return [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }]
+        .findIndex((p) => Math.hypot(p.x - x, p.y - y) <= 7);
+    }
+    if (["long", "short"].includes(d.type) && d.points.length >= 2) {
+      const [entry, stopPoint] = d.points;
+      const entryX = this.x(entry.time), stopX = this.x(stopPoint.time);
+      if (entryX == null || stopX == null) return -1;
+      const end = positionSpan(entryX, stopX).end;
+      const { stop, target } = positionLevels(d);
+      const handles = [
+        [entryX, this.y(entry.price), 0], [end, this.y(entry.price), 3],
+        [entryX, this.y(stop), 1], [entryX, this.y(target), 2],
+        [stopX, this.y(stop), 1], [stopX, this.y(target), 2],
+      ];
+      return handles.find(([px, py]) => px != null && py != null && Math.hypot(px - x, py - y) <= 7)?.[2] ?? -1;
+    }
+    return d.points.findIndex((p) => {
+      const px = this.x(p.time), py = this.y(p.price);
+      return px != null && py != null && Math.hypot(px - x, py - y) <= 7;
+    });
   }
 
   levelHandleAt(d, x, y) {
@@ -484,8 +826,8 @@ export class DrawingLayer {
     const [entry, stopPoint] = d.points;
     const entryX = this.x(entry.time);
     const stopX = this.x(stopPoint.time);
-    const left = Math.min(entryX, stopX);
-    const right = left + Math.max(Math.abs(stopX - entryX), 40);
+    if (entryX == null || stopX == null) return -1;
+    const { left, right } = positionSpan(entryX, stopX);
     if (x < left - 4 || x > right + 4) return -1;
     const { stop, target } = positionLevels(d);
     const entryY = this.y(entry.price);
@@ -527,13 +869,31 @@ export class DrawingLayer {
           x >= a.x - 4 && x <= a.x + 120 && Math.abs(y - a.y) < 12
             ? 0
             : Infinity;
-      else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
+      else if (d.type === "channel" && b) {
+        dist = segDist(a, b);
+        if (pts[2]) {
+          const off = pts[2].y - (a.y + (b.y - a.y) * (pts[2].x - a.x) / (b.x - a.x || 1));
+          const c = { x: a.x, y: a.y + off }, q = { x: b.x, y: b.y + off };
+          dist = Math.min(dist, segDist(c, q));
+          const t = (x - a.x) / (b.x - a.x || 1);
+          const midY = a.y + (b.y - a.y) * t;
+          if (t >= 0 && t <= 1 && y >= Math.min(midY, midY + off) && y <= Math.max(midY, midY + off))
+            dist = Math.min(dist, 3);
+        }
+      } else if (d.type === "path") {
+        for (let i = 1; i < pts.length; i++) dist = Math.min(dist, segDist(pts[i - 1], pts[i]));
+      } else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
         const bounds = ["long", "short"].includes(d.type) ? pts : [a, b];
+        const span = ["long", "short"].includes(d.type)
+          ? positionSpan(a.x, b.x)
+          : { left: Math.min(...bounds.map((p) => p.x)), right: Math.max(...bounds.map((p) => p.x)) };
+        const padding = ["long", "short"].includes(d.type) ? 12 : 40;
+        const style = drawingStyle(d);
         const inside =
-          x >= Math.min(...bounds.map((p) => p.x)) - 4 &&
-          x <= Math.max(...bounds.map((p) => p.x), a.x + 40) + 4 &&
-          y >= Math.min(...bounds.map((p) => p.y)) - 40 &&
-          y <= Math.max(...bounds.map((p) => p.y)) + 40;
+          x >= (d.type === "rect" && style.extendLeft ? -Infinity : span.left - 4) &&
+          x <= (d.type === "rect" && style.extendRight ? Infinity : span.right + 4) &&
+          y >= Math.min(...bounds.map((p) => p.y)) - padding &&
+          y <= Math.max(...bounds.map((p) => p.y)) + padding;
         dist = inside ? 3 : Infinity;
       } else if (b) {
         const far = (p, q, both) => {

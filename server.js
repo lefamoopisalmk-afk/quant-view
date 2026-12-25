@@ -97,6 +97,7 @@ const MIME = {
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -547,6 +548,13 @@ async function handle(req, res) {
       if (isHostedProfile())
         throw httpError(403, "Symbol comparisons are disabled.");
       return send(res, 200, await data.getSpread(q.symbol));
+    }
+    if (p === "/api/orderflow/trades") {
+      if (isHostedProfile() && !isGoldSymbol(q.symbol))
+        throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
+      if (!/^BINANCE:[A-Z0-9]{4,24}$/i.test(q.symbol || ""))
+        throw httpError(400, "Order flow requires a Binance spot symbol.");
+      return send(res, 200, await data.getBinanceAggregateTrades(q.symbol));
     }
     if (p === "/api/candles") {
       if (isHostedProfile() && !isGoldSymbol(q.symbol))

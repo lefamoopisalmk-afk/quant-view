@@ -90,6 +90,7 @@ export function resample(bars, tf) {
         low: b.low,
         close: b.close,
         volume: b.volume || 0,
+        ...(Number.isFinite(b.takerBuyVolume) ? { takerBuyVolume: b.takerBuyVolume } : {}),
       };
       out.push(cur);
     } else {
@@ -97,6 +98,9 @@ export function resample(bars, tf) {
       cur.low = Math.min(cur.low, b.low);
       cur.close = b.close;
       cur.volume += b.volume || 0;
+      if (Number.isFinite(cur.takerBuyVolume) && Number.isFinite(b.takerBuyVolume))
+        cur.takerBuyVolume += b.takerBuyVolume;
+      else delete cur.takerBuyVolume;
     }
   }
   return out;

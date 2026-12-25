@@ -10,3 +10,8 @@ export function viewRange(n, { reset = false, width = 160, centre = 0 } = {}) {
   const w = Math.max(20, width);
   return { from: n - w + 8, to: n + 8 };
 }
+
+// Replay must never recenter the view as candles advance or the user pans.
+export function shouldSetView(reset, atEnd, replaying) {
+  return !!reset || (!!atEnd && !replaying);
+}

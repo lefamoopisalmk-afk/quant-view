@@ -1,16 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDefaultPane } from "../public/lib/default-state.js";
+import { createDefaultPane, migrateVolumeIndicator } from "../public/lib/default-state.js";
 import noGaps from "../custom/no-gaps-candles-colors.js";
 
 test("fresh local charts retain EMA and RSI with gapless candles, not personal timezone marks", () => {
   const pane = createDefaultPane();
   assert.deepEqual(
     pane.indicators.map((indicator) => indicator.id),
-    ["ema", "rsi", "custom:no-gaps-candles-colors"],
+    ["ema", "rsi", "custom:no-gaps-candles-colors", "volume"],
   );
   assert.equal(pane.indicators[2].params.applyToDayOpenOnly, "No");
   assert.equal(pane.indicators[2].params.candleStyle, "Chart defaults");
+});
+
+test("legacy volume migrates once and removal remains permanent", () => {
+  const legacy = { indicators: [{ id: "ema", uid: "e" }] };
+  const migrated = migrateVolumeIndicator(legacy, true, (name) => name);
+  assert.deepEqual(migrated.indicators.map((i) => i.id), ["ema", "volume"]);
+  const removed = { ...migrated, indicators: legacy.indicators };
+  assert.deepEqual(migrateVolumeIndicator(removed, true, (name) => name), removed);
+  assert.equal(migrateVolumeIndicator(legacy, false, (name) => name).indicators.length, 1);
+  const existing = { indicators: [{ id: "volume", uid: "v" }] };
+  assert.equal(migrateVolumeIndicator(existing, true, (name) => name).indicators.length, 1);
 });
 
 test("public guest charts include the shared 714 Method settings by default", () => {

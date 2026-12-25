@@ -78,7 +78,8 @@ test('Bollinger bands use population standard deviation', () => {
 
 test('every built-in indicator runs on real data and returns full-length series', () => {
   for (const def of I.INDICATORS) {
-    const out = I.compute(def.id, bars);
+    const input = def.orderFlow ? bars.map((b) => ({ ...b, takerBuyVolume: b.volume * 0.6 })) : bars;
+    const out = I.compute(def.id, input);
     for (const o of def.outputs) {
       assert.ok(Array.isArray(out[o.key]), `${def.id}.${o.key} missing`);
       assert.ok(out[o.key].length >= bars.length, `${def.id}.${o.key} too short`);

@@ -17,6 +17,7 @@ import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { moveSymbol, shownLists, sortSymbols, SORTS } from "./watchlist.js";
 import { syncBrackets } from "./paper.js";
+import { mountOrderBook } from "./order-book.js";
 import {
   backtest,
   tradesCsv,
@@ -25,6 +26,7 @@ import {
   magnifierTf,
 } from "../lib/backtest.js";
 import { parseTf } from "../lib/series.js";
+import { ACCOUNT_CURRENCIES, goldAccountSettings, goldLotUnits, GOLD_OUNCES_PER_LOT } from "../lib/gold-lots.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const LW = window.LightweightCharts;
@@ -208,13 +210,57 @@ const defaultRule = () => ({
 export function initPanels(app) {
   const side = $("#sideBody"),
     bottom = $("#bottomBody"),
-    bottomEl = $("#bottom");
+    bottomEl = $("#bottom"), sideEl = $(".side");
   let sideTab = "watchlist",
     bottomTab = "tester";
   const P = {};
+  let stopBook = null, bookSymbol = null;
+  const closeBook = () => { stopBook?.(); stopBook = null; bookSymbol = null; };
+  const bottomOpen = (tab) => bottomTab === tab && !bottomEl.classList.contains("collapsed") && !bottomEl.classList.contains("panel-hidden");
+  function syncMarketTools() {
+    $("#marketHeatmapBtn").setAttribute("aria-expanded", String(bottomOpen("heatmap")));
+    $("#orderBookBtn").setAttribute("aria-expanded", String(bottomOpen("orderbook")));
+  }
   const redraw = () => { if (bottomTab === "heatmap" && !bottomEl.classList.contains("collapsed")) drawHeatmap(); };
   makeResizable(bottomEl, bottomEl.parentElement, { axis: "y", key: "qt-bottom-height", limits: LIMITS.bottom, onResize: redraw });
-  makeResizable($(".side"), $(".main"), { axis: "x", key: "qt-side-width", limits: LIMITS.side });
+  function setSideVisible(visible, remember = true) {
+    sideEl.classList.toggle("side-hidden", !visible);
+    $("#sideBtn").setAttribute("aria-pressed", String(visible));
+    if (remember) try { localStorage.setItem("qt-side-visible", String(visible)); } catch { /* storage off */ }
+  }
+  let sideVisible = window.innerWidth > 900;
+  try {
+    const saved = localStorage.getItem("qt-side-visible");
+    if (saved !== null) sideVisible = saved === "true";
+  } catch { /* storage off */ }
+  setSideVisible(sideVisible, false);
+  const sideLimits = { ...LIMITS.side, get keepChart() { return window.innerWidth <= 900 ? 48 : LIMITS.side.keepChart; } };
+  makeResizable(sideEl, $(".main"), { axis: "x", key: "qt-side-width", limits: sideLimits,
+    onCollapse: () => setSideVisible(false) });
+  $("#sideBtn").onclick = () => setSideVisible(sideEl.classList.contains("side-hidden"));
+  $("#sideClose").onclick = () => setSideVisible(false);
+  const hideBottom = () => { bottomEl.classList.add("panel-hidden"); closeBook(); syncMarketTools(); };
+  $("#marketHeatmapBtn").onclick = () => showBottom("heatmap", true);
+  $("#orderBookBtn").onclick = () => showBottom("orderbook", true);
+  const menu = $("#panelsMenu"), menuBtn = $("#panelsBtn");
+  const closeMenu = () => { menu.classList.add("hidden"); menuBtn.setAttribute("aria-expanded", "false"); };
+  menuBtn.onclick = () => {
+    if (!menu.classList.contains("hidden")) return closeMenu();
+    const r = menuBtn.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 210))}px`;
+    menu.style.top = `${r.bottom + 4}px`;
+    menu.classList.remove("hidden");
+    menuBtn.setAttribute("aria-expanded", "true");
+  };
+  menu.onclick = (e) => {
+    const t = e.target.closest("[data-panel]")?.dataset.panel;
+    if (!t) return;
+    closeMenu();
+    if (t === "close") hideBottom();
+    else showBottom(t);
+  };
+  document.addEventListener("click", (e) => { if (!menu.contains(e.target) && !menuBtn.contains(e.target)) closeMenu(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
 
   // ---------- tabs ----------
   $("#sideTabs").onclick = (e) => {
@@ -226,8 +272,7 @@ export function initPanels(app) {
     if (t) showBottom(t, true);
   };
   $("#bottomToggle").onclick = () => {
-    bottomEl.classList.toggle("collapsed");
-    if (!bottomEl.classList.contains("collapsed")) renderBottom();
+    hideBottom();
   };
 
   function showSide(t) {
@@ -238,20 +283,25 @@ export function initPanels(app) {
     renderSide();
   }
   function showBottom(t, toggle = false) {
+    const hidden = bottomEl.classList.contains("panel-hidden");
+    bottomEl.classList.remove("panel-hidden");
     if (
       toggle &&
+      !hidden &&
       t === bottomTab &&
       !bottomEl.classList.contains("collapsed")
     ) {
-      bottomEl.classList.add("collapsed");
+      hideBottom();
       return;
     }
+    if (t !== "orderbook") closeBook();
     bottomTab = t;
     bottomEl.classList.remove("collapsed");
     document
       .querySelectorAll("#bottomTabs [data-tab]")
       .forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
     renderBottom();
+    syncMarketTools();
   }
   const renderSide = () =>
     ({
@@ -261,11 +311,12 @@ export function initPanels(app) {
       news: () => renderNews(side, app),
     })[sideTab]();
   const renderBottom = () => {
-    if (!bottomEl.classList.contains("collapsed"))
+    if (!bottomEl.classList.contains("collapsed") && !bottomEl.classList.contains("panel-hidden"))
       ({
         tester: renderTester,
         screener: renderScreener,
         heatmap: renderHeatmap,
+        orderbook: renderOrderBook,
         seasonals: () => renderSeasonals(bottom, app),
         financials: () => renderFinancials(bottom, app),
         paper: renderPaper,
@@ -273,6 +324,14 @@ export function initPanels(app) {
         ptq: () => renderPtqTab(bottom, app),
       })[bottomTab]();
   };
+  function renderOrderBook() {
+    const symbol = app.active?.cfg.symbol;
+    if (!symbol) return;
+    if (stopBook && bookSymbol === symbol) return;
+    closeBook();
+    bookSymbol = symbol;
+    stopBook = mountOrderBook(bottom, symbol);
+  }
 
   // ======================= WATCHLIST =======================
   let quotes = {};
@@ -1092,7 +1151,7 @@ export function initPanels(app) {
   // ======================= HEATMAP =======================
   const hm = { universe: "us", size: "marketCap" };
   async function renderHeatmap() {
-    bottom.innerHTML = `<div class="pad row-flex"><label class="field">Market<select id="hmU"><option value="us">US stocks (200 largest)</option><option value="crypto">Crypto (100 most traded)</option></select></label><label class="field">Size by<select id="hmS"><option value="marketCap">Market cap</option><option value="volume">Volume</option></select></label><span class="hint-text" style="align-self:end">Colour = today's change. Click a tile to open its chart.</span></div><div class="heatmap-wrap" style="height:calc(100% - 64px)"><canvas id="hmC"></canvas></div>`;
+    bottom.innerHTML = `<div class="pad row-flex"><label class="field">Market<select id="hmU"><option value="us">US stocks (200 largest)</option><option value="crypto">Crypto (100 most traded)</option></select></label><label class="field">Size by<select id="hmS"><option value="marketCap">Market cap</option><option value="volume">Volume</option></select></label><button class="btn" id="hmRefresh">Refresh</button><span class="hint-text" id="hmStatus" style="align-self:end">Loading…</span><span class="hint-text" style="align-self:end">Colour = today's change. ${app.settings.lockedSymbol ? "Chart remains on gold." : "Click a tile to open its chart."}</span></div><div class="heatmap-wrap" style="height:calc(100% - 64px)"><canvas id="hmC"></canvas></div>`;
     $("#hmU").value = hm.universe;
     $("#hmS").value = hm.size;
     $("#hmU").onchange = (e) => {
@@ -1103,20 +1162,32 @@ export function initPanels(app) {
       hm.size = e.target.value;
       drawHeatmap();
     };
+    $("#hmRefresh").onclick = refreshHeatmap;
+    await refreshHeatmap();
+  }
+  async function refreshHeatmap() {
+    const universe = hm.universe, request = hm.request = (hm.request || 0) + 1;
     try {
-      const rows = await api.get(`/api/screener?universe=${hm.universe}`);
+      const rows = await api.get(`/api/screener?universe=${universe}`);
+      if (request !== hm.request || universe !== hm.universe) return;
       hm.rows =
-        hm.universe === "us"
+        universe === "us"
           ? rows
               .filter((r) => r.marketCap > 0)
               .sort((a, b) => b.marketCap - a.marketCap)
               .slice(0, 200)
           : rows.sort((a, b) => b.volume - a.volume).slice(0, 100);
+      if ($("#hmStatus")) $("#hmStatus").textContent = `Updated ${new Date().toLocaleTimeString()}`;
       drawHeatmap();
     } catch (e) {
-      app.toast(e.message, "err");
+      if (request !== hm.request) return;
+      if ($("#hmStatus")) $("#hmStatus").textContent = `Couldn't load market data. Use Refresh to retry.`;
     }
   }
+  setInterval(() => {
+    if (bottomTab === "heatmap" && !bottomEl.classList.contains("collapsed") &&
+        !bottomEl.classList.contains("panel-hidden") && !document.hidden) refreshHeatmap();
+  }, 60000);
   function squarify(items, x, y, w, h) {
     const out = [];
     let rest = items.filter((i) => i.value > 0);
@@ -1295,7 +1366,7 @@ export function initPanels(app) {
       const t = tiles.find(
         (q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h,
       );
-      if (t) app.setSymbol(t.symbol);
+      if (t && !app.settings.lockedSymbol) app.setSymbol(t.symbol);
     };
   }
   window.addEventListener("resize", () => {
@@ -1306,7 +1377,11 @@ export function initPanels(app) {
   // While the active chart is in bar replay, paper trading uses a separate practice account that
   // fills at the replayed bar's prices, so replay trades never mix with the live paper account.
   const replayPane = () => (app.active?.replay ? app.active : null);
-  const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
+  const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, currency: "USD", usdToAccount: 1, positions: {}, orders: [], history: [] });
+  let replayLots = 0.01;
+  const accountRate = (p) => p.usdToAccount || 1;
+  const accountMoney = (p, value) => `${p.currency || "USD"} ${fmtPrice(value)}`;
+  const paperQty = (qty) => replayPane() ? `${fmtNum(Math.abs(qty) / GOLD_OUNCES_PER_LOT, 4)} lots` : fmtNum(Math.abs(qty), 4);
   const paper = () => (replayPane() ? (app.state.replayPaper ||= freshAccount()) : livePaper());
   const livePaper = () =>
     (app.state.paper ||= {
@@ -1333,12 +1408,13 @@ export function initPanels(app) {
     const rp = acct ? null : replayPane();
     const signed = side === "buy" ? qty : -qty;
     const pos = p.positions[sym] || { qty: 0, avg: 0 };
-    const fee = Math.abs(qty * px) * (p.feePct / 100);
+    const rate = accountRate(p);
+    const fee = Math.abs(qty * px) * rate * (p.feePct / 100);
     let realized = 0;
     if (pos.qty !== 0 && Math.sign(pos.qty) !== Math.sign(signed)) {
       const closing =
         Math.sign(signed) * Math.min(Math.abs(signed), Math.abs(pos.qty));
-      realized = -closing * (px - pos.avg);
+      realized = -closing * (px - pos.avg) * rate;
     }
     const nq = pos.qty + signed;
     if (nq === 0) delete p.positions[sym];
@@ -1350,7 +1426,7 @@ export function initPanels(app) {
         avg: (pos.qty * pos.avg + signed * px) / nq,
       };
     else p.positions[sym] = { qty: nq, avg: pos.avg };
-    p.cash -= signed * px + fee;
+    p.cash -= signed * px * rate + fee;
     p.history.unshift({
       time: rp ? rp.bars[rp.replay.index].time * 1000 : Date.now(),
       symbol: sym,
@@ -1410,7 +1486,7 @@ export function initPanels(app) {
     return (
       p.cash +
       Object.entries(p.positions).reduce(
-        (a, [s, pos]) => a + pos.qty * (price(s) ?? pos.avg),
+        (a, [s, pos]) => a + pos.qty * (price(s) ?? pos.avg) * accountRate(p),
         0,
       )
     );
@@ -1420,7 +1496,7 @@ export function initPanels(app) {
     const eq = equity();
     const el = $("#ppEq");
     if (el) {
-      el.innerHTML = `<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Cash</div><div class="v">${fmtPrice(p.cash)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
+      el.innerHTML = `<div class="stat"><div class="k">Equity</div><div class="v">${accountMoney(p, eq)}</div></div><div class="stat"><div class="k">Cash</div><div class="v">${accountMoney(p, p.cash)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${accountMoney(p, eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
     }
     const pos = $("#ppPos");
     if (pos) {
@@ -1428,8 +1504,8 @@ export function initPanels(app) {
         Object.entries(p.positions)
           .map(([s, x]) => {
             const px = price(s) ?? x.avg,
-              pnl = x.qty * (px - x.avg);
-            return `<tr data-s="${esc(s)}"><td><b>${esc(displayTicker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
+              pnl = x.qty * (px - x.avg) * accountRate(p);
+            return `<tr data-s="${esc(s)}"><td><b>${esc(displayTicker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${paperQty(x.qty)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${accountMoney(p, pnl)} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
           })
           .join("") ||
         '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
@@ -1437,23 +1513,25 @@ export function initPanels(app) {
   }
   function renderPaper() {
     const p = paper();
+    const practice = !!replayPane(), currency = p.currency || "USD";
     const sym = app.active?.cfg.symbol || "";
     const px = price(sym) ?? app.active?.bars.at(-1)?.close;
     bottom.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">Order ticket · ${esc(displayTicker(sym))} ${px ? `<span class="muted">${fmtPrice(px)}</span>` : ""}</h4>
-      <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
+      <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">${practice ? "Lot size" : "Amount ($)"}<input id="ppAmt" type="number" min="${practice ? "0.01" : "0"}" step="${practice ? "0.01" : "any"}" value="${practice ? replayLots : 1000}" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
-      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${p.initial}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${p.feePct}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
+      <h4>Account</h4><div class="row-flex">${practice ? `<label class="field">Account currency<select id="ppCurrency">${ACCOUNT_CURRENCIES.map((c) => `<option${c === currency ? " selected" : ""}>${c}</option>`).join("")}</select></label><label class="field" id="ppRateField"${currency === "USD" ? " hidden" : ""}>1 USD in account currency<input id="ppRate" type="number" min="0" step="any" value="${accountRate(p)}" style="width:120px"></label>` : ""}<label class="field">Starting balance<input id="ppInit" type="number" min="0" step="any" value="${p.initial}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${p.feePct}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">${practice ? "Apply & reset account" : "Reset account"}</button></div>
+      ${practice ? '<p class="hint-text">Gold practice uses 100 troy ounces per lot. The chart’s USDT quote is treated as USD. Enter the USD conversion rate for other currencies. Applying account settings clears practice positions and history.</p>' : ""}
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
-      <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
-      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${p.orders.map((o) => `<tr><td><b>${esc(displayTicker(o.symbol))}</b></td><td>${o.side}</td><td>${o.type}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${o.id}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
-      <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th></tr></thead><tbody>${p.history
+      <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>${practice ? "Lots" : "Qty"}</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
+      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>${practice ? "Lots" : "Qty"}</th><th></th></tr></thead><tbody>${p.orders.map((o) => `<tr><td><b>${esc(displayTicker(o.symbol))}</b></td><td>${o.side}</td><td>${o.type}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${paperQty(o.qty)}</td><td><button class="btn small" data-cancel="${o.id}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
+      <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>${practice ? "Lots" : "Qty"}</th><th>Price</th><th>Realised</th></tr></thead><tbody>${p.history
         .slice(0, 100)
         .map(
           (h) =>
-            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(displayTicker(h.symbol))}</td><td>${h.side}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) : ""}</td></tr>`,
+            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(displayTicker(h.symbol))}</td><td>${h.side}</td><td>${paperQty(h.qty)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? accountMoney(p, h.realized) : ""}</td></tr>`,
         )
         .join("")}</tbody></table>
     </div></div>`;
@@ -1469,9 +1547,13 @@ export function initPanels(app) {
           /* none */
         }
       }
-      if (!cur || !(amt > 0))
-        return app.toast("Need a live price and an amount.", "err");
-      const qty = amt / cur;
+      if (!cur || !Number.isFinite(amt) || !(amt > 0))
+        return app.toast(practice ? "Enter a positive lot size and wait for a chart price." : "Need a live price and an amount.", "err");
+      let qty;
+      try {
+        qty = practice ? goldLotUnits(amt) : amt / cur;
+      } catch (e) { return app.toast(e.message, "err"); }
+      if (practice) replayLots = amt;
       const sl = Number($("#ppSl").value),
         tp = Number($("#ppTp").value);
       const entry = type === "market" ? cur : Number($("#ppPrice").value);
@@ -1518,7 +1600,7 @@ export function initPanels(app) {
           side,
           type,
           price: entry,
-          qty: amt / entry,
+          qty: practice ? qty : amt / entry,
         });
         addBracket(id);
         app.toast(`${type} ${side} order placed.`);
@@ -1529,7 +1611,22 @@ export function initPanels(app) {
     };
     $("#ppBuy").onclick = () => place("buy");
     $("#ppSell").onclick = () => place("sell");
+    if (practice) {
+      $("#ppAmt").onchange = (e) => { if (Number(e.target.value) > 0) replayLots = Number(e.target.value); };
+      $("#ppCurrency").onchange = (e) => {
+        const usd = e.target.value === "USD";
+        $("#ppRateField").hidden = usd;
+        $("#ppRate").value = usd ? "1" : e.target.value === currency ? String(accountRate(p)) : "";
+      };
+    }
     $("#ppReset").onclick = () => {
+      const initial = Number($("#ppInit").value), fee = Number($("#ppFee").value);
+      if (!Number.isFinite(initial) || initial <= 0 || !Number.isFinite(fee) || fee < 0)
+        return app.toast("Enter a positive balance and a non-negative fee.", "err");
+      let settings = {};
+      try {
+        if (practice) settings = goldAccountSettings($("#ppCurrency").value, $("#ppRate").value);
+      } catch (e) { return app.toast(e.message, "err"); }
       if (
         !confirm(
           "Reset the paper account? Positions, orders and history are cleared.",
@@ -1537,9 +1634,10 @@ export function initPanels(app) {
       )
         return;
       app.state[replayPane() ? "replayPaper" : "paper"] = {
-        initial: Number($("#ppInit").value) || 100000,
-        cash: Number($("#ppInit").value) || 100000,
-        feePct: Number($("#ppFee").value) || 0,
+        initial,
+        cash: initial,
+        feePct: fee,
+        ...settings,
         positions: {},
         orders: [],
         history: [],
@@ -1614,12 +1712,20 @@ export function initPanels(app) {
     }
     const editorHint = app.guestMode
       ? "Shared indicator code is read-only on this public site. You can add the shared indicators to your chart; your chart settings stay in this browser."
-      : `Each indicator is JavaScript in the format in docs/custom-indicators.md. Hosted accounts keep code private to that account; local files live in custom/. Only add code you wrote or have read.`;
-    bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex"><button class="btn primary" id="edNew"${app.guestMode ? " disabled" : ""}>New indicator</button></div>
+      : `Indicators use JavaScript ES modules. Local files live in custom/. Only add code you wrote or have read.`;
+    bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex"><button class="btn primary" id="edNew"${app.guestMode ? " disabled" : ""}>New indicator</button><button class="btn" id="edGuide">Format guide</button></div>
+      <h4>Language · JavaScript (ES modules)</h4>
       <h4>Your indicators</h4><div id="edList">${edListHtml(list, app.guestMode)}</div>
       <p class="hint-text">${editorHint}</p></div>
       <div class="right"><div class="row-flex"><input class="in" id="edName" placeholder="Indicator name" style="flex:1" ${app.guestMode ? "disabled" : ""}><button class="btn" id="edSave"${app.guestMode ? " disabled" : ""}>Save</button><button class="btn primary" id="edSaveAdd"${app.guestMode ? " disabled" : ""}>Save and add to chart</button></div><textarea class="in" id="edCode" spellcheck="false" style="flex:1;min-height:220px" ${app.guestMode ? "disabled" : ""}></textarea><div id="edErr" class="down" style="white-space:pre-line"></div></div></div>`;
     const code = $("#edCode");
+    $("#edGuide").onclick = () => {
+      app.modal("Custom indicator format", `<p>Write a JavaScript ES module with <code>export default</code>. Define a name, plots and a <code>calc(bars, p, ta)</code> function.</p>
+        <p><code>bars</code> contains time, open, high, low, close and volume. <code>p</code> contains your settings. <code>ta</code> provides functions such as EMA, SMA, RSI and ATR.</p>
+        <pre class="format-example">${esc("export default {\n  name: 'Close line',\n  overlay: true,\n  outputs: [{ key: 'value', kind: 'line', color: '#2962ff' }],\n  calc(bars) {\n    return { value: bars.map(b => b.close) };\n  }\n};")}</pre>
+        <p class="hint-text">The full format is in docs/custom-indicators.md in the project. Pine Script files are not supported.</p>`,
+      { foot: '<button class="btn primary" data-done>Done</button>' }).querySelector("[data-done]").onclick = () => app.closeModal();
+    };
     code.value = app.guestMode
       ? "The shared indicator source is available in the public GitHub repository."
       : TEMPLATE;
@@ -1702,7 +1808,8 @@ export function initPanels(app) {
   // Limit and stop orders in the replay account fill when a replayed bar's range reaches them.
   function checkReplayOrders(pane, bar) {
     const p = app.state.replayPaper;
-    if (!p?.orders.length) return;
+    if (!p?.orders.length) return false;
+    let changed = false;
     for (const o of [...p.orders]) {
       if (o.symbol !== pane.cfg.symbol) continue;
       let px = null;
@@ -1713,23 +1820,32 @@ export function initPanels(app) {
       if (px == null) continue;
       p.orders = p.orders.filter((x) => x !== o && (!o.oco || x.oco !== o.oco));
       fill(o.symbol, o.side, o.qty, px, o.note || `${o.type} order`);
+      changed = true;
     }
+    return changed;
   }
   let paperRenderAt = 0;
   P.onReplayBar = (pane, bar) => {
     if (pane !== app.active || !bar) return;
-    checkReplayOrders(pane, bar);
-    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed") && Date.now() - paperRenderAt > 250) { paperRenderAt = Date.now(); renderPaper(); }
+    const changed = checkReplayOrders(pane, bar);
+    if (bottomOpen("paper") && Date.now() - paperRenderAt > 250) {
+      paperRenderAt = Date.now();
+      if (changed) renderPaper();
+      else drawPaperNumbers();
+    } else if (changed && bottomOpen("paper")) renderPaper();
   };
   P.onReplayChange = () => {
-    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed")) renderPaper();
+    if (bottomOpen("paper")) renderPaper();
   };
 
   // ---------- hooks for the app ----------
   P.showBottom = showBottom;
+  P.syncMarketTools = syncMarketTools;
   P.openAlertDialog = openAlertDialog;
   let lastSymbol = null;
   P.onActiveChange = () => {
+    syncMarketTools();
+    if (bottomOpen("orderbook")) renderOrderBook();
     if (sideTab === "watchlist") drawRows();
     const sym = app.active?.cfg.symbol;
     if (sym !== lastSymbol) {
@@ -1748,5 +1864,6 @@ export function initPanels(app) {
     renderBottom();
   };
   showSide("watchlist");
+  syncMarketTools();
   return P;
 }

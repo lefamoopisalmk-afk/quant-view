@@ -24,14 +24,21 @@ import {
   DrawingLayer,
   TOOL_BY_ID,
   constrain45,
+  createPositionDrawing,
   movePositionHandle,
+  moveRectangleHandle,
   snapToOHLC,
   withPositionTarget,
 } from "./drawings.js";
+import { bindDrawingPlacement, distinctDrawingPoint } from "./drawing-input.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook } from "../lib/look.js";
-import { viewRange } from "../lib/view.js";
+import { viewRange, shouldSetView } from "../lib/view.js";
 import { BandFill } from "../lib/band-fill.js";
+import { OrderFlowLayer } from "./order-flow.js";
+import { ChartNavigation } from "./chart-navigation.js";
+import { replayFollowOffset, replayFollowRange } from "../lib/chart-navigation.js";
+import { GOLD_SYMBOL } from "../lib/default-state.js";
 
 const LW = window.LightweightCharts;
 
@@ -143,7 +150,7 @@ export class ChartPane {
     this.app = app;
     this.el = el;
     this.cfg = {
-      symbol: "BINANCE:BTCUSDT",
+      symbol: GOLD_SYMBOL,
       tf: "1D",
       type: "candles",
       indicators: [],
@@ -160,19 +167,96 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     el.innerHTML =
-      '<div class="chart"></div><div class="legend"></div><div class="pane-msg hidden"></div><div class="bar-countdown hidden"></div>';
+      '<div class="chart"></div><div class="legend"></div><div class="pane-msg hidden"></div><div class="bar-countdown hidden"></div>' +
+      '<div class="chart-credit"><button type="button" class="chart-credit-toggle" aria-label="Quant View" aria-expanded="true" title="Show or hide Quant View name"><img src="/quant-view-logo.png" alt="" width="24" height="24"><span>Quant View</span></button></div>' +
+      '<div class="pane-timeframe-control"><select class="pane-timeframe" aria-label="Chart timeframe"></select></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     this.msgEl = el.querySelector(".pane-msg");
     this.countEl = el.querySelector(".bar-countdown");
+    const credit = el.querySelector(".chart-credit-toggle");
+    const setCredit = (button, expanded) => {
+      button.setAttribute("aria-expanded", String(expanded));
+      button.querySelector("span").hidden = !expanded;
+    };
+    let expanded = true;
+    try { expanded = localStorage.getItem("qt-chart-credit-expanded") !== "false"; } catch { /* storage off */ }
+    setCredit(credit, expanded);
+    credit.onclick = () => {
+      const next = credit.getAttribute("aria-expanded") !== "true";
+      document.querySelectorAll(".chart-credit-toggle").forEach((button) => setCredit(button, next));
+      try { localStorage.setItem("qt-chart-credit-expanded", String(next)); } catch { /* storage off */ }
+    };
     this.countTimer = setInterval(() => this.tickCountdown(), 1000);
     this.createChart();
-    el.addEventListener("mousedown", () => app.setActive(this), true);
+    this.navigation = new ChartNavigation(this.el, this.chartEl, {
+      getScale: () => this.chart.timeScale(),
+      canNavigate: () => this.app.tool === "cursor",
+      manual: () => this.pauseReplayFollow(),
+      adjustFollow: (range) => this.adjustReplayFollow(range),
+      reset: () => {
+        this.chart.priceScale("right").applyOptions({ autoScale: true });
+        if (!this.shown.length) return null;
+        const range = viewRange(this.shown.length, { reset: true, centre: this.app.settings.centreLast || 0 });
+        this.chart.timeScale().setVisibleLogicalRange(range);
+        return range;
+      },
+    });
+    this.setupDrawingSelectionTools();
+    this.timeframeSelect = el.querySelector(".pane-timeframe");
+    this.timeframeSelect.addEventListener("change", (event) => {
+      this.app.setActive(this);
+      this.app.setTf(event.target.value, this);
+    });
+    el.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary) app.setActive(this);
+    }, true);
+  }
+
+  setupDrawingSelectionTools() {
+    const tools = document.createElement("div");
+    tools.className = "drawing-selection-tools";
+    tools.hidden = true;
+    tools.innerHTML = '<button type="button" data-settings title="Drawing settings">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM9 3l-1 3-3 1-2 4 2 2 1 4 4 3 3-1 4 1 3-4-1-3 2-3-2-4-4-1-2-2z"/></svg><span>Settings</span></button>' +
+      '<button type="button" data-delete title="Delete selected drawing (Delete)" aria-label="Delete selected drawing">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' +
+      '<span>Delete drawing</span></button>';
+    tools.querySelector("[data-settings]").addEventListener("click", () => {
+      if (this.drawings.selected) this.app.openDrawingSettings(this, this.drawings.selected);
+    });
+    tools.querySelector("[data-delete]").addEventListener("click", () => {
+      this.app.setActive(this);
+      this.deleteSelectedDrawing();
+    });
+    this.el.append(tools);
+    this.selectionTools = tools;
+    this.onDrawingSelectionChanged(this.drawings.selected);
+  }
+
+  onDrawingSelectionChanged(drawing) {
+    if (this.selectionTools) this.selectionTools.hidden = !drawing;
   }
 
   // ---------- setup ----------
   look() {
     return chartLook(this.app.settings.look, { up: css("--up"), down: css("--down"), bg: css("--bg") });
+  }
+
+  candleStyleOptions() {
+    const L = this.look();
+    const saved = this.cfg.candleStyle || {};
+    const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback;
+    return {
+      upColor: color(saved.upColor, L.up),
+      downColor: color(saved.downColor, L.down),
+      wickUpColor: color(saved.wickUpColor, L.up),
+      wickDownColor: color(saved.wickDownColor, L.down),
+      borderUpColor: color(saved.borderUpColor, L.up),
+      borderDownColor: color(saved.borderDownColor, L.down),
+      wickVisible: typeof saved.wickVisible === "boolean" ? saved.wickVisible : L.wicks,
+      borderVisible: typeof saved.borderVisible === "boolean" ? saved.borderVisible : L.borders,
+    };
   }
 
   themeOptions() {
@@ -198,9 +282,11 @@ export class ChartPane {
   }
 
   createChart() {
+    const theme = this.themeOptions();
     this.chart = LW.createChart(this.chartEl, {
       autoSize: true,
-      ...this.themeOptions(),
+      ...theme,
+      layout: { ...theme.layout, attributionLogo: false },
       crosshair: { mode: LW.CrosshairMode.Normal },
       timeScale: {
         borderColor: css("--border"),
@@ -214,27 +300,116 @@ export class ChartPane {
     this.chart.subscribeClick((p) => {
       if (this.app.tool === "cursor") this.onClick(p);
     });
-    // Lightweight Charts drops a second click that lands within 500ms of the first (it waits for a
-    // double-click), so drawing tools read native clicks instead.
-    this.chartEl.addEventListener("click", (e) => {
-      if (this.app.tool === "cursor") return;
-      const r = this.chartEl.getBoundingClientRect();
-      const x = e.clientX - r.left,
-        y = e.clientY - r.top;
-      const inPlot =
-        x >= 0 &&
-        x <= this.chart.timeScale().width() &&
-        y >= 0 &&
-        y <= this.chart.panes()[0].getHeight();
-      this.onClick({
-        point: inPlot ? { x, y } : undefined,
-        logical: inPlot ? this.chart.timeScale().coordinateToLogical(x) : null,
-        paneIndex: 0,
-        mods: e,
-      });
+    this.unbindDrawingPlacement?.();
+    this.unbindDrawingPlacement = bindDrawingPlacement(this.chartEl, {
+      getTool: () => this.app.tool,
+      getPoint: (event) => {
+        const r = this.chartEl.getBoundingClientRect();
+        const x = event.clientX - r.left, y = event.clientY - r.top;
+        if (x < 0 || x > this.chart.timeScale().width() ||
+            y < 0 || y > this.chart.panes()[0].getHeight()) return null;
+        return { point: { x, y }, logical: this.chart.timeScale().coordinateToLogical(x),
+          paneIndex: 0, mods: event };
+      },
+      place: (point) => {
+        this.app.setActive(this);
+        this.onClick(point);
+      },
+      preview: (point) => this.previewDrawing(point),
+      isPathActive: () => this.drawings?.temp?.type === "path",
+      finishPath: () => { if (!this.finishPath()) this.cancelPath(); },
     });
     this.chartEl.addEventListener("mousemove", (e) => (this.mods = e), true);
-    this.chartEl.addEventListener("mousedown", (e) => this.startDrag(e), true);
+    this.chartEl.addEventListener("pointerdown", (e) => this.startDrag(e), true);
+    for (const type of ["touchstart", "touchmove"]) {
+      this.chartEl.addEventListener(type, (e) => {
+        if (this.drawingTouchPointerId == null && this.chartSettingsTouchPointerId == null) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }, { capture: true, passive: false });
+    }
+    this.chartEl.addEventListener("pointerleave", () => this.drawings.setHovered(null));
+    const selectAtEvent = (e) => {
+      const r = this.chartEl.getBoundingClientRect();
+      const item = this.drawings.hitTest(e.clientX - r.left, e.clientY - r.top);
+      if (!item) return null;
+      this.app.setActive(this);
+      this.drawings.selected = item;
+      this.drawings.update();
+      return item;
+    };
+    let chartTap = null;
+    let chartTouchCandidate = null;
+    this.chartEl.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch" || this.app.tool !== "cursor" || e.button !== 0) {
+        chartTap = null;
+        return;
+      }
+      const now = performance.now();
+      const maybeDouble = chartTap && now - chartTap.time < 450 &&
+        Math.hypot(e.clientX - chartTap.x, e.clientY - chartTap.y) < 24;
+      chartTouchCandidate = {
+        pointerId: e.pointerId, x: e.clientX, y: e.clientY, maybeDouble: !!maybeDouble, moved: false,
+      };
+      if (maybeDouble) {
+        this.chartSettingsTouchPointerId = e.pointerId;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.chartEl.setPointerCapture?.(e.pointerId);
+      }
+    }, true);
+    this.chartEl.addEventListener("pointermove", (e) => {
+      const candidate = chartTouchCandidate;
+      if (!candidate || candidate.pointerId !== e.pointerId) return;
+      if (Math.hypot(e.clientX - candidate.x, e.clientY - candidate.y) >= 6) candidate.moved = true;
+    }, true);
+    this.chartEl.addEventListener("pointerup", (e) => {
+      const candidate = chartTouchCandidate;
+      if (!candidate || candidate.pointerId !== e.pointerId) return;
+      chartTouchCandidate = null;
+      this.chartSettingsTouchPointerId = null;
+      if (candidate.maybeDouble && !candidate.moved) {
+        chartTap = null;
+        e.preventDefault();
+        e.stopPropagation();
+        const chartRect = this.chartEl.getBoundingClientRect();
+        if (e.clientX - chartRect.left > this.chart.timeScale().width()) {
+          this.navigation?.act("reset");
+          return;
+        }
+        const item = selectAtEvent(e);
+        this.mobileSettingsOpenedAt = performance.now();
+        if (item) this.app.openDrawingSettings(this, item);
+        else if (this.cfg.type === "candles") this.app.openCandlestickSettings(this);
+      } else {
+        chartTap = candidate.moved ? null : { time: performance.now(), x: e.clientX, y: e.clientY };
+      }
+    }, true);
+    this.chartEl.addEventListener("pointercancel", (e) => {
+      if (chartTouchCandidate?.pointerId !== e.pointerId) return;
+      chartTouchCandidate = null;
+      this.chartSettingsTouchPointerId = null;
+      chartTap = null;
+    }, true);
+    this.chartEl.addEventListener("dblclick", (e) => {
+      if (this.app.tool !== "cursor") return;
+      if (this.mobileSettingsOpenedAt && performance.now() - this.mobileSettingsOpenedAt < 600) return;
+      const chartRect = this.chartEl.getBoundingClientRect();
+      if (e.clientX - chartRect.left > this.chart.timeScale().width()) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.navigation?.act("reset");
+        return;
+      }
+      const item = selectAtEvent(e);
+      e.preventDefault();
+      e.stopPropagation();
+      if (item) this.app.openDrawingSettings(this, item);
+      else if (this.cfg.type === "candles") this.app.openCandlestickSettings(this);
+    }, true);
+    this.chartEl.addEventListener("contextmenu", (e) => {
+      if (this.app.tool === "cursor" && selectAtEvent(e)) e.preventDefault();
+    });
     this.drawings = new DrawingLayer(this);
     this.makeMainSeries();
   }
@@ -246,17 +421,15 @@ export class ChartPane {
   }
 
   makeMainSeries() {
+    this.stopOrderFlow();
     for (const vp of this.vpPrims || []) { try { this.main?.detachPrimitive(vp); } catch { /* gone */ } }
     this.vpPrims = [];
     if (this.main) {
       this.main.detachPrimitive(this.drawings);
       this.chart.removeSeries(this.main);
     }
-    if (this.volume) {
-      this.chart.removeSeries(this.volume);
-      this.volume = null;
-    }
     const L = this.look();
+    const candle = this.candleStyleOptions();
     const { up, down } = L,
       accent = css("--accent");
     const t = this.cfg.type;
@@ -264,8 +437,8 @@ export class ChartPane {
     if (t === "bars")
       this.main = this.chart.addSeries(LW.BarSeries, {
         ...common,
-        upColor: up,
-        downColor: down,
+        upColor: candle.upColor,
+        downColor: candle.downColor,
       });
     else if (["line", "linemarkers", "step", "kagi"].includes(t))
       this.main = this.chart.addSeries(LW.LineSeries, {
@@ -299,42 +472,29 @@ export class ChartPane {
       this.main = this.chart.addSeries(LW.CandlestickSeries, {
         ...common,
         upColor: "rgba(0,0,0,0)",
-        downColor: down,
-        borderUpColor: up,
-        borderDownColor: down,
-        wickUpColor: up,
-        wickDownColor: down,
-        borderVisible: true,
+        downColor: candle.downColor,
+        borderUpColor: candle.borderUpColor,
+        borderDownColor: candle.borderDownColor,
+        wickUpColor: candle.wickUpColor,
+        wickDownColor: candle.wickDownColor,
+        borderVisible: candle.borderVisible,
+        wickVisible: candle.wickVisible,
       });
     else
       this.main = this.chart.addSeries(LW.CandlestickSeries, {
         ...common,
-        upColor: up,
-        downColor: down,
-        borderVisible: L.borders,
-        borderUpColor: up,
-        borderDownColor: down,
-        wickVisible: L.wicks,
-        wickUpColor: up,
-        wickDownColor: down,
+        upColor: candle.upColor,
+        downColor: candle.downColor,
+        borderVisible: candle.borderVisible,
+        borderUpColor: candle.borderUpColor,
+        borderDownColor: candle.borderDownColor,
+        wickVisible: candle.wickVisible,
+        wickUpColor: candle.wickUpColor,
+        wickDownColor: candle.wickDownColor,
       });
     this.main.attachPrimitive(this.drawings);
     this.markers = LW.createSeriesMarkers(this.main, []);
     this.mainType = t;
-    if (
-      !PRICE_ONLY.includes(t) &&
-      this.app.settings.volume !== false
-    ) {
-      this.volume = this.chart.addSeries(LW.HistogramSeries, {
-        priceScaleId: "vol",
-        priceFormat: { type: "volume" },
-        lastValueVisible: false,
-        priceLineVisible: false,
-      });
-      this.chart
-        .priceScale("vol")
-        .applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    }
   }
 
   // ---------- time helpers (drawings, legend, markers all go through these) ----------
@@ -394,6 +554,16 @@ export class ChartPane {
 
   // ---------- data ----------
   async load({ keepView = false } = {}) {
+    if (this.app.replayPickPane === this) this.app.setTool("cursor");
+    this.stopFollowAnimation();
+    this.followOffset = null;
+    this.stopOrderFlow();
+    clearInterval(this.replayTimer);
+    this.clearReplayTimeline();
+    this.replay = null;
+    this.replayBar?.remove();
+    this.replayBar = null;
+    if (this.app.active === this) this.app.syncToolbar();
     const token = (this.loadToken = {});
     this.stopLive();
     this.showMsg(`Loading ${displayTicker(this.cfg.symbol)}…`);
@@ -409,8 +579,12 @@ export class ChartPane {
       this.notes = r.notes || [];
       this.bars = r.candles;
       this.mtf = {};
+      clearInterval(this.replayTimer);
+      this.clearReplayTimeline();
       this.replay = null;
-      this.el.querySelector(".replay-bar")?.remove();
+      this.replayBar?.remove();
+      this.replayBar = null;
+      if (this.app.active === this) this.app.syncToolbar();
       this.drawings.setItems(this.app.getDrawings(r.symbol));
       this.showMsg(
         this.bars.length ? "" : "No data for this symbol and timeframe.",
@@ -454,6 +628,10 @@ export class ChartPane {
   showMsg(text) {
     this.msgEl.classList.toggle("hidden", !text);
     this.msgEl.innerHTML = esc(text).replace(/\n/g, "<br>");
+  }
+
+  positionBars() {
+    return { bars: this.bars, count: this.replay ? Math.min(this.bars.length, this.replay.index + 1) : this.bars.length };
   }
 
   visibleBars() {
@@ -532,12 +710,7 @@ export class ChartPane {
     const prevRange = this.chart.timeScale().getVisibleLogicalRange();
     const atEnd =
       prevRange && this.shown.length && prevRange.to >= this.shown.length - 3;
-    if (
-      this.mainType !== this.cfg.type ||
-      !!this.volume !==
-        (!PRICE_ONLY.includes(this.cfg.type) &&
-          this.app.settings.volume !== false)
-    )
+    if (this.mainType !== this.cfg.type)
       this.makeMainSeries();
     this.shown = this.visibleBars();
     this.times = this.shown.map((b) => this.toChart(b.time));
@@ -554,7 +727,6 @@ export class ChartPane {
         },
       });
     this.main.setData(this.shown.map((b) => this.pointFor(b)));
-    this.volume?.setData(this.shown.map((b) => this.volPoint(b)));
     this.chart.applyOptions({
       timeScale: {
         timeVisible: isIntraday(this.cfg.tf),
@@ -572,7 +744,7 @@ export class ChartPane {
     this.renderIndicators();
     this.drawings.update();
     const centre = this.app.settings.centreLast || 0;
-    if (this.shown.length && (resetView || this.replay || atEnd))
+    if (this.shown.length && shouldSetView(resetView, atEnd, !!this.replay))
       this.chart.timeScale().setVisibleLogicalRange(
         viewRange(this.shown.length, {
           reset: resetView,
@@ -580,6 +752,8 @@ export class ChartPane {
           centre,
         }),
       );
+    if (resetView) this.navigation?.markReset();
+    this.navigation?.position();
     this.updateLegend();
   }
 
@@ -651,7 +825,45 @@ export class ChartPane {
     this.render(false);
   }
 
+  orderFlowAvailability(ind) {
+    const def = BY_ID[ind.id];
+    if (!def?.orderFlow) return "";
+    if (def.orderFlowOverlay) {
+      if (this.replay) return "Unavailable in replay";
+      if (this.provider !== "Binance" || !/^BINANCE:[A-Z0-9]{4,24}$/i.test(this.cfg.symbol))
+        return "Requires Binance spot data";
+      if (!["candles", "hollow", "bars"].includes(this.cfg.type)) return "Use a standard candle chart";
+      const kind = "trades";
+      return `${this.flowLayer?.status[kind] || "Connecting"} · ${kind === "trades" ? "recent + live" : "session only"}`;
+    }
+    return this.shown.some((b) => Number.isFinite(b.takerBuyVolume)) ? "Taker volume" : "Taker data unavailable";
+  }
+
+  stopOrderFlow() {
+    if (!this.flowLayer) return;
+    this.flowLayer.destroy();
+    try { this.main?.detachPrimitive(this.flowLayer); } catch { /* series removed */ }
+    this.flowLayer = null;
+  }
+
+  syncOrderFlow() {
+    // Availability includes the current stream status, so check the feed directly here.
+    const supported = !this.replay && this.bars.length && this.provider === "Binance" &&
+      /^BINANCE:[A-Z0-9]{4,24}$/i.test(this.cfg.symbol) && ["candles", "hollow", "bars"].includes(this.cfg.type);
+    const active = supported ? this.cfg.indicators.filter((ind) => !ind.hidden && BY_ID[ind.id]?.orderFlowOverlay) : [];
+    if (!active.length) return this.stopOrderFlow();
+    if (this.flowLayer && this.flowLayer.symbol !== this.cfg.symbol) this.stopOrderFlow();
+    if (!this.flowLayer) {
+      this.flowLayer = new OrderFlowLayer(this, this.cfg.symbol);
+      this.main.attachPrimitive(this.flowLayer);
+    }
+    const footprint = active.find((ind) => ind.id === "volume-footprint");
+    this.flowLayer.configure({ footprint: !!footprint,
+      rowSize: Number(footprint?.params?.rowSize) || 0 });
+  }
+
   renderIndicators() {
+    this.volume = null;
     for (const list of this.indSeries.values())
       for (const s of list) {
         try { this.chart.removeSeries(s); } catch { /* already gone */ }
@@ -688,7 +900,13 @@ export class ChartPane {
       const def = BY_ID[ind.id];
       if (!def) continue;
       let res;
-      try { res = n ? this.computeIndicator(ind, bars) : {}; } catch (e) { res = { error: e.message }; }
+      try {
+        res = def.orderFlow && !def.orderFlowOverlay && !bars.some((b) => Number.isFinite(b.takerBuyVolume))
+          ? { error: "Taker volume is unavailable for this chart" }
+          : ind.id === "volume" && PRICE_ONLY.includes(this.cfg.type)
+          ? { error: "Volume is unavailable for this chart type" }
+          : n ? this.computeIndicator(ind, bars) : {};
+      } catch (e) { res = { error: e.message }; }
       this.indResults[ind.uid] = res;
       if (ind.hidden || !n) continue;
       if (res.markers && !ind.tf) markers.push(...res.markers);
@@ -724,12 +942,13 @@ export class ChartPane {
       if (!outs.length) continue;
       const src = String(ind.params?.source || "");
       const parentPane = src.startsWith("ind:") ? paneOf[src.split(":")[1]] : undefined;
-      const pane = parentPane !== undefined ? parentPane : def.overlay ? 0 : ++paneIdx;
+      const pane = ind.id === "volume" ? 0 : parentPane !== undefined ? parentPane : def.overlay ? 0 : ++paneIdx;
       paneOf[ind.uid] = pane;
       const list = [];
       for (const out of outs) {
         const color = ind.colors?.[out.key] || out.color;
         const opts = {
+          ...(ind.id === "volume" ? { priceScaleId: "vol", lastValueVisible: false } : {}),
           ...(def.noAutoscale ? { autoscaleInfoProvider: () => null } : {}),
           ...(def.volumeFormat ? { priceFormat: { type: "volume" } } : {}),
           color,
@@ -741,6 +960,10 @@ export class ChartPane {
         const s = out.kind === "histogram"
           ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
           : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
+        if (ind.id === "volume") {
+          this.chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+          if (out.kind === "histogram" && !this.volume) this.volume = s;
+        }
         const vals = res[out.key];
         s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n));
         if (out.lastValueVisible) {
@@ -798,6 +1021,8 @@ export class ChartPane {
       .filter((m) => !this.replay || m.time <= this.times.at(-1));
     all.sort((x, y) => x.time - y.time);
     this.markers.setMarkers(all);
+    this.syncOrderFlow();
+    this.app.panels?.syncMarketTools?.();
   }
 
   // "14 on RSI 14 (1D)": the numeric inputs, what it's built on, and its timeframe.
@@ -822,21 +1047,26 @@ export class ChartPane {
     return `${nums}${on}${ind.tf && ind.tf !== this.cfg.tf ? ` (${ind.tf})` : ""}`;
   }
 
+  previewDrawing(p) {
+    const pts = this.drawings.temp?.points;
+    if (!pts) return;
+    const pt = this.adjustPoint(this.pointAt(p), pts.at(-2), p.mods);
+    if (pt) {
+      pts[pts.length - 1] = pt;
+      this.drawings.update();
+    }
+  }
+
   // ---------- legend ----------
   onCrosshair(p) {
-    if (this.app.tool !== "cursor" && this.drawings.temp && p.point) {
-      const pts = this.drawings.temp.points;
-      const pt = this.adjustPoint(this.pointAt(p), pts.at(-2), this.mods);
-      if (pt) {
-        pts[pts.length - 1] = pt;
-        this.drawings.update();
-      }
-    }
+    const hovered = this.app.tool === "cursor" && p.point && !p.paneIndex
+      ? this.drawings.hitTest(p.point.x, p.point.y) : null;
+    this.drawings.setHovered(hovered && ["long", "short"].includes(hovered.type) ? hovered : null);
     const i =
       p.logical != null && p.point
         ? Math.max(0, Math.min(this.shown.length - 1, Math.round(p.logical)))
         : null;
-    this.updateLegend(i);
+    if ((i ?? this.shown.length - 1) !== this.legendIndex) this.updateLegend(i);
     if (this.app.settings.syncCrosshair && p.time && p.point)
       this.app.syncCrosshair(this, p);
   }
@@ -844,6 +1074,7 @@ export class ChartPane {
   updateLegend(index = null) {
     const n = this.shown.length;
     const i = index ?? n - 1;
+    this.legendIndex = i;
     const b = this.shown[i],
       prev = this.shown[i - 1];
     const chg = b && prev ? ((b.close - prev.close) / prev.close) * 100 : null;
@@ -853,36 +1084,31 @@ export class ChartPane {
     if (b)
       html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
     const nInd = this.cfg.indicators.length;
-    if (nInd)
-      html += `<button class="fold" data-act="fold" title="${this.cfg.legendFolded ? "Show" : "Hide"} indicator list">${this.cfg.legendFolded ? `▸ ${nInd}` : "▾"}</button>`;
     html += "</div>";
     for (const sym of this.cfg.compare) {
       html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(displayTicker(sym))} (compare)</span><span class="acts"><button data-act="rmcompare" title="Remove">${ICON.x}</button></span></div>`;
     }
-    for (const ind of this.cfg.legendFolded ? [] : this.cfg.indicators) {
+    if (nInd) {
+      this.legendListId ||= "indicator-list-" + newUid();
+      html += `<div class="legend-studies" id="${this.legendListId}"${this.cfg.legendFolded ? " hidden" : ""}>`;
+    }
+    for (const ind of this.cfg.indicators) {
       const def = BY_ID[ind.id];
       if (!def) continue;
       const res = this.indResults[ind.uid] || {};
       const params = this.indicatorParamsLabel(ind);
-      const vals = res.error
-        ? `<span class="down">${esc(res.error)}</span>`
-        : res.pending
-          ? '<span class="muted">loading…</span>'
-          : def.outputs
-            .map((o) => {
-              const v = res[o.key]?.[i];
-              return Number.isFinite(v)
-                ? `<span style="color:${ind.colors?.[o.key] || o.color}">${fmtPrice(v)}</span>`
-                : "";
-            })
-            .join(" ");
-      const short =
-        /\(([^)]+)\)$/.exec(def.name)?.[1].split(" / ")[0] || def.name;
-      html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="Show/hide">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
+      const flowInfo = def.orderFlow && !ind.hidden ? this.orderFlowAvailability(ind) : "";
+      html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name" title="${esc([params, flowInfo, res.error || (res.pending ? "Loading" : "")].filter(Boolean).join(" · "))}">${esc(def.name)}</span><span class="acts"><button data-act="settings" title="Settings" aria-label="Indicator settings">${ICON.gear}</button><button data-act="hide" title="${ind.hidden ? "Show" : "Hide"}" aria-label="${ind.hidden ? "Show" : "Hide"} indicator" aria-pressed="${!ind.hidden}">${ICON.eye}</button><button data-act="remove" title="Remove" aria-label="Remove indicator">${ICON.x}</button></span></div>`;
+    }
+    if (nInd) {
+      const action = this.cfg.legendFolded ? "Show indicators" : "Hide indicators";
+      html += `</div><button type="button" class="fold" data-act="fold" aria-label="${action}" title="${action}" aria-expanded="${!this.cfg.legendFolded}" aria-controls="${this.legendListId}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>`;
     }
     for (const note of this.notes || [])
       html += `<div class="row note">${esc(note)}</div>`;
+    const foldFocused = this.legendEl.querySelector('[data-act="fold"]') === document.activeElement;
     this.legendEl.innerHTML = html;
+    if (foldFocused) this.legendEl.querySelector('[data-act="fold"]')?.focus({ preventScroll: true });
     this.legendEl.onclick = (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
@@ -953,7 +1179,6 @@ export class ChartPane {
       this.app.setTool("cursor");
       this.render(false);
       this.app.persist();
-      this.app.toast("Anchored.");
       return;
     }
     if (tool === "replay-pick") {
@@ -962,8 +1187,8 @@ export class ChartPane {
       // map the clicked time back to the raw bars (works for Renko/Heikin Ashi too)
       let i = this.bars.findIndex((b) => b.time > pt.time) - 1;
       if (i < 0) i = this.bars.length - 1;
-      this.app.setTool("cursor");
       this.startReplay(Math.max(1, i));
+      this.app.setTool("cursor");
       return;
     }
     if (tool === "cursor") {
@@ -976,6 +1201,43 @@ export class ChartPane {
     const d = this.drawings;
     const pt = this.adjustPoint(this.pointAt(p), d.temp?.points.at(-2), p.mods);
     if (!def || !pt) return;
+    if (["long", "short"].includes(tool)) {
+      const y = this.main.priceToCoordinate(pt.price);
+      const direction = tool === "long" ? 1 : -1;
+      const nearby = y == null ? null : this.main.coordinateToPrice(y + direction * 40);
+      let risk = Math.abs(nearby - pt.price);
+      if (nearby == null || !Number.isFinite(risk) || risk <= 0)
+        risk = Math.max(Math.abs(pt.price) * 0.01, Number.EPSILON);
+      if (pt.price > 0) risk = Math.min(risk, pt.price * 0.49);
+      const endTime = this.timeOfLogical(this.logicalOf(pt.time) + 16) ?? pt.time + this.step * 16;
+      const drawing = createPositionDrawing(tool, pt, endTime, risk, newUid());
+      d.temp = null;
+      d.items.push(drawing);
+      d.selected = null;
+      this.app.saveDrawings(this.cfg.symbol, d.items);
+      if (!this.app.settings.stayInDrawMode) this.app.setTool("cursor");
+      d.update();
+      return;
+    }
+    if (tool === "path") {
+      const now = performance.now();
+      const last = this.lastPathPress;
+      if (p.mods?.pointerType !== "touch" && d.temp?.type === "path" && last &&
+          now - last.time < 400 && Math.hypot(p.point.x - last.x, p.point.y - last.y) < 6) {
+        if (!this.finishPath()) this.cancelPath();
+        return;
+      }
+      if (!d.temp) d.temp = { id: newUid(), type: "path", points: [pt, { ...pt }] };
+      else {
+        d.temp.points[d.temp.points.length - 1] = pt;
+        d.temp.points.push({ ...pt });
+      }
+      this.lastPathPress = p.mods?.pointerType === "touch" ? null : { time: now, x: p.point.x, y: p.point.y };
+      d.update();
+      return;
+    }
+    if (d.temp && !distinctDrawingPoint(d.temp.points.at(-2), pt,
+      (time) => this.timeToX(time), (price) => this.main.priceToCoordinate(price))) return;
     if (!d.temp) {
       d.temp = { id: newUid(), type: tool, points: [pt] };
       if (def.points > 1) d.temp.points.push({ ...pt });
@@ -989,22 +1251,39 @@ export class ChartPane {
       const item = d.temp;
       delete item.done;
       d.temp = null;
-      if (item.type === "text") {
-        const text = prompt("Note text:", "");
-        if (!text) {
-          d.update();
-          this.app.setTool("cursor");
-          return;
-        }
-        item.text = text;
-      }
+      if (item.type === "text") item.text = "Text";
       const drawing = withPositionTarget(item);
       d.items.push(drawing);
       d.selected = drawing;
       this.app.saveDrawings(this.cfg.symbol, d.items);
       if (!this.app.settings.stayInDrawMode) this.app.setTool("cursor");
+      if (item.type === "text") this.app.openDrawingSettings(this, drawing);
     }
     d.update();
+  }
+
+  cancelPath() {
+    const d = this.drawings;
+    if (d.temp?.type !== "path") return false;
+    d.temp = null;
+    this.lastPathPress = null;
+    d.update();
+    if (!this.app.settings.stayInDrawMode) this.app.setTool("cursor");
+    return true;
+  }
+  finishPath() {
+    const d = this.drawings;
+    if (d.temp?.type !== "path" || d.temp.points.length < 3) return false;
+    const item = d.temp;
+    item.points.pop();
+    d.temp = null;
+    this.lastPathPress = null;
+    d.items.push(item);
+    d.selected = item;
+    this.app.saveDrawings(this.cfg.symbol, d.items);
+    if (!this.app.settings.stayInDrawMode) this.app.setTool("cursor");
+    d.update();
+    return true;
   }
 
   // Shift locks the line to 45° steps from `anchor`; Ctrl (Cmd on Mac) snaps to the bar's open, high, low or close.
@@ -1033,7 +1312,7 @@ export class ChartPane {
 
   // Cursor tool: drag a drawing to move it, or drag one of its points to resize it.
   startDrag(e) {
-    if (this.app.tool !== "cursor" || e.button !== 0) return;
+    if (this.app.tool !== "cursor" || e.button !== 0 || e.isPrimary === false) return;
     const r = this.chartEl.getBoundingClientRect();
     const x0 = e.clientX - r.left,
       y0 = e.clientY - r.top;
@@ -1046,24 +1325,63 @@ export class ChartPane {
       handle = item ? d.handleAt(item, x0, y0) : -1;
     }
     if (!item) return;
-    let priceLevelHandle = false;
+    let priceLevelHandle = ["long", "short"].includes(item.type) && (handle === 1 || handle === 2);
     if (handle < 0) {
       handle = d.levelHandleAt(item, x0, y0);
       priceLevelHandle = handle >= 0;
     }
-    e.stopPropagation(); // keeps the chart from panning while the drawing moves
+    this.drawingTouchPointerId = e.pointerType === "touch" ? e.pointerId : null;
+    this.chartEl.setPointerCapture?.(e.pointerId);
+    e.stopImmediatePropagation(); // keeps the chart from panning while the drawing moves
     e.preventDefault();
+    this.app.setActive?.(this);
     d.selected = item;
     d.update();
     const orig = item.points.map((p) => ({ ...p }));
     const ts = this.chart.timeScale();
-    const move = (ev) => {
+    const position = ["long", "short"].includes(item.type);
+    let frame = null, latest = null, moved = false;
+    const applyMove = () => {
+      frame = null;
+      if (!latest) return;
+      const ev = latest;
       const x = ev.clientX - r.left,
         y = ev.clientY - r.top;
+      if (!moved && Math.hypot(x - x0, y - y0) < 3) return;
+      moved = true;
+      item.points = orig.map((p) => ({ ...p }));
+      if (position) {
+        if (handle >= 0) {
+          const anchor = orig[handle === 3 ? 0 : handle];
+          const ax = this.timeToX(handle === 3 ? orig[1].time : anchor.time);
+          const ay = this.main.priceToCoordinate(anchor.price);
+          if (ax == null || ay == null) return;
+          const time = handle === 1 || handle === 2 || priceLevelHandle
+            ? (handle === 3 ? orig[1].time : anchor.time)
+            : this.timeOfLogical(ts.coordinateToLogical(ax + x - x0));
+          const price = handle === 3 ? anchor.price : this.main.coordinateToPrice(ay + y - y0);
+          if (time != null && price != null)
+            movePositionHandle(item, handle, { time, price }, handle === 1 || handle === 2 || priceLevelHandle);
+        } else {
+          const entryY = this.main.priceToCoordinate(orig[0].price);
+          const newEntry = entryY == null ? null : this.main.coordinateToPrice(entryY + y - y0);
+          const l0 = ts.coordinateToLogical(x0), l1 = ts.coordinateToLogical(x);
+          if (newEntry == null || l0 == null || l1 == null) return;
+          const deltaPrice = newEntry - orig[0].price;
+          item.points = orig.map((p) => {
+            const logical = this.logicalOf(p.time);
+            const time = logical == null ? null : this.timeOfLogical(logical + l1 - l0);
+            return { time: time ?? p.time, price: p.price + deltaPrice };
+          });
+        }
+        d.update();
+        return;
+      }
       if (handle >= 0) {
         const pt = this.pointAt({ point: { x, y }, logical: ts.coordinateToLogical(x) });
         const anchor = orig[handle === 0 ? 1 : 0];
-        if (pt)
+        if (pt && item.type === "rect") moveRectangleHandle(item, handle, this.adjustPoint(pt, anchor, ev));
+        else if (pt)
           movePositionHandle(
             item,
             handle,
@@ -1079,14 +1397,39 @@ export class ChartPane {
       }
       d.update();
     };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      ev.preventDefault();
+      latest = ev;
+      if (frame == null) frame = requestAnimationFrame(applyMove);
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (this.drawingTouchPointerId === ev.pointerId) this.drawingTouchPointerId = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (frame != null) cancelAnimationFrame(frame);
+      if (moved || Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 3) {
+        latest = ev;
+        applyMove();
+      }
       if (item.points.some((p, i) => p.time !== orig[i].time || p.price !== orig[i].price))
         this.app.saveDrawings(this.cfg.symbol, d.items);
     };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    const cancel = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (this.drawingTouchPointerId === ev.pointerId) this.drawingTouchPointerId = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (frame != null) cancelAnimationFrame(frame);
+      item.points = orig;
+      d.update();
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
   }
 
   deleteSelectedDrawing() {
@@ -1109,7 +1452,8 @@ export class ChartPane {
 
   setInteractive(on) {
     this.chart.applyOptions({ handleScroll: on, handleScale: on });
-    if (on && this.drawings.temp) {
+    this.lastPathPress = null;
+    if (this.drawings.temp) {
       this.drawings.temp = null;
       this.drawings.update();
     }
@@ -1151,6 +1495,7 @@ export class ChartPane {
             low: +k.l,
             close: +k.c,
             volume: +k.v,
+            ...(k.V != null && Number.isFinite(+k.V) ? { takerBuyVolume: +k.V } : {}),
           },
         ]);
     };
@@ -1223,6 +1568,7 @@ export class ChartPane {
         this.times.push(this.toChart(last.time));
       this.main.update(this.pointFor(last));
       this.volume?.update(this.volPoint(last));
+      this.drawings.update();
     }
     const now = Date.now();
     if (now - (this.mtfCheckedAt || 0) > 60000) {
@@ -1239,33 +1585,188 @@ export class ChartPane {
   }
 
   // ---------- bar replay ----------
-  startReplay(index) {
-    this.stopLive();
-    this.replay = {
-      index: Math.max(1, Math.min(index, this.bars.length - 1)),
-      playing: false,
-      speed: 2,
+  replayLogical() {
+    const time = this.times.at(-1);
+    return time == null ? null : this.chart.timeScale().timeToIndex(time, true);
+  }
+
+  stopFollowAnimation() {
+    if (this.followFrame != null) cancelAnimationFrame(this.followFrame);
+    this.followFrame = null;
+  }
+
+  updateFollowButton() {
+    const button = this.replayBar?.querySelector('[data-r="follow"]');
+    if (button) button.setAttribute("aria-pressed", String(!!this.replay?.following));
+  }
+
+  pauseReplayFollow() {
+    if (!this.replay?.following) return;
+    this.replay.following = false;
+    this.stopFollowAnimation();
+    this.updateFollowButton();
+  }
+
+  adjustReplayFollow(range) {
+    if (!range || !this.replay?.following) return;
+    const logical = this.replayLogical();
+    if (!Number.isFinite(logical)) return;
+    this.stopFollowAnimation();
+    // Toolbar navigation changes the tracking offset without switching tracking off.
+    this.followOffset = range.to - logical;
+  }
+
+  prepareReplayFollow() {
+    const scale = this.chart.timeScale();
+    this.followOffset = replayFollowOffset(scale.getVisibleLogicalRange(), this.replayLogical());
+  }
+
+  followReplayView() {
+    if (!this.replay?.following) return;
+    const scale = this.chart.timeScale(), range = scale.getVisibleLogicalRange(), logical = this.replayLogical();
+    if (this.followOffset == null) this.prepareReplayFollow();
+    const target = replayFollowRange(range, logical, this.followOffset);
+    if (!target || Math.abs(target.to - range.to) < 0.01) return;
+    this.stopFollowAnimation();
+    const start = performance.now(), duration = Math.min(160, 650 / (this.replay.speed || 2));
+    const frame = (now) => {
+      if (!this.replay?.following) return;
+      const t = Math.min(1, (now - start) / duration), eased = 1 - (1 - t) ** 3;
+      scale.setVisibleLogicalRange({ from: range.from + (target.from - range.from) * eased,
+        to: range.to + (target.to - range.to) * eased });
+      this.followFrame = t < 1 ? requestAnimationFrame(frame) : null;
     };
-    let bar = this.el.querySelector(".replay-bar");
+    this.followFrame = requestAnimationFrame(frame);
+  }
+
+  ensureReplayTimeline() {
+    if (this.replayTimeline) return;
+    // Whitespace preserves the time scale for unrevealed candles without exposing prices.
+    this.chart.applyOptions({ timeScale: { shiftVisibleRangeOnNewBar: false } });
+    this.replayTimeline = this.chart.addSeries(LW.LineSeries, {
+      visible: false, priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false, autoscaleInfoProvider: () => null,
+    }, 0);
+    this.replayTimeline.setData(this.bars.map((b) => ({ time: this.toChart(b.time) })));
+  }
+
+  clearReplayTimeline() {
+    if (!this.replayTimeline) return;
+    this.chart.removeSeries(this.replayTimeline);
+    this.replayTimeline = null;
+    this.chart.applyOptions({ timeScale: { shiftVisibleRangeOnNewBar: true } });
+  }
+
+  // Reuse chart series for common causal indicators during forward playback.
+  // Complex indicators and backward jumps use the full renderer.
+  advanceReplayFast(next) {
+    const supported = ["candles", "hollow", "bars", "line", "linemarkers", "step", "area", "columns"];
+    const simpleIndicators = new Set(["ema", "rsi", "volume", "custom:no-gaps-candles-colors"]);
+    if (!this.replay || !this.replayTimeline || this.shown.length !== next ||
+        !supported.includes(this.cfg.type) || this.mainType !== this.cfg.type ||
+        this.cfg.compare.length || this.extraMarkers.length ||
+        this.cfg.indicators.some((i) => !simpleIndicators.has(i.id) ||
+          (i.tf && i.tf !== this.cfg.tf) || String(i.params?.source || "").startsWith("ind:"))) return false;
+    const bars = this.bars.slice(0, next + 1), updates = [];
+    try {
+      for (const ind of this.cfg.indicators) {
+        const def = BY_ID[ind.id], res = this.computeIndicator(ind, bars);
+        const outs = def.outputs.filter((o) => Array.isArray(res[o.key]));
+        const series = this.indSeries.get(ind.uid);
+        if (res.error || res.pending || (!ind.hidden && (!series || series.length !== outs.length))) return false;
+        updates.push({ ind, res, outs, series });
+      }
+      this.shown = bars;
+      const bar = bars.at(-1), time = this.toChart(bar.time);
+      this.times.push(time);
+      for (const { ind, res, outs, series } of updates) {
+        this.indResults[ind.uid] = res;
+        if (ind.hidden) continue;
+        const i = bars.length - 1;
+        for (const [field, prop] of [["barOpens", "barOpenAt"], ["barColors", "barColorAt"],
+          ["barBorderColors", "barBorderAt"], ["barWickColors", "barWickAt"]]) {
+          if (res[field]?.[i] != null) {
+            this[prop] ||= new Map();
+            this[prop].set(bar.time, res[field][i]);
+          }
+        }
+        outs.forEach((out, j) => {
+          const vals = res[out.key];
+          if (ind.id === "custom:no-gaps-candles-colors") {
+            // The current-price line is horizontal. Two points cover the visible history.
+            const value = vals[i];
+            series[j].setData(Number.isFinite(value) ? (i ? [{ time: this.times[0], value }, { time, value }] : [{ time, value }]) : []);
+          } else {
+            const value = vals[i];
+            series[j].update(Number.isFinite(value) ? { time, value,
+              ...(out.kind === "histogram" && res.colors ? { color: res.colors[i] } : {}) } : { time });
+          }
+        });
+      }
+      this.main.update(this.pointFor(bar));
+      this.drawings.update();
+      this.updateLegend();
+      return true;
+    } catch {
+      // Restore all series through the normal renderer if an update cannot be applied.
+      return false;
+    }
+  }
+
+  beginReplayPick() {
+    if (this.bars.length < 2) return;
+    if (this.replay?.playing) this.toggleReplay();
+    this.replayPicking = true;
+    this.ensureReplayBar();
+    this.updateReplayBar();
+    this.app.replayPickPane = this;
+    this.app.setTool("replay-pick");
+    this.app.syncToolbar();
+  }
+
+  cancelReplayPick() {
+    this.replayPicking = false;
+    if (!this.replay) {
+      this.replayBar?.remove();
+      this.replayBar = null;
+    } else this.updateReplayBar();
+    if (this.app.active === this) this.app.syncToolbar();
+  }
+
+  ensureReplayBar() {
+    let bar = this.replayBar;
     if (!bar) {
       bar = document.createElement("div");
       bar.className = "replay-bar";
       bar.innerHTML = `<span class="hint">Replay</span>
-        <button data-r="back" title="Step back">&#9664;&#9664;</button>
-        <button data-r="play" title="Play / pause">&#9654;</button>
-        <button data-r="fwd" title="Step forward">&#9654;&#9654;</button>
-        <select data-r="speed" title="Speed"><option value="0.5">0.5x</option><option value="1">1x</option><option value="2" selected>2x</option><option value="5">5x</option><option value="10">10x</option></select>
+        <button data-r="back" title="Step back" aria-label="Step back">&#9664;&#9664;</button>
+        <button data-r="play" title="Play" aria-label="Play">&#9654;</button>
+        <button data-r="fwd" title="Step forward" aria-label="Step forward">&#9654;&#9654;</button>
+        <select data-r="speed" title="Speed" aria-label="Replay speed"><option value="0.5">0.5x</option><option value="1">1x</option><option value="2" selected>2x</option><option value="5">5x</option><option value="10">10x</option></select>
+        <button data-r="follow" title="Follow latest replay candle" aria-label="Follow replay" aria-pressed="true">Follow</button>
         <button data-r="pick" title="Pick a new start bar">Jump to…</button>
         ${this.app.panes.length > 1 ? `<label class="hint" title="Replay every chart in the layout to the same moment"><input type="checkbox" data-r="sync" ${this.app.settings.syncReplay ? "checked" : ""}> All charts</label>` : ""}
         <button data-r="exit" title="Back to live">Exit</button>`;
-      this.el.appendChild(bar);
+      this.replayBar = bar;
       bar.addEventListener("click", (e) => {
         const r = e.target.closest("[data-r]")?.dataset.r;
         if (r === "back") this.replayStep(-1);
         if (r === "fwd") this.replayStep(1);
         if (r === "play") this.toggleReplay();
-        if (r === "pick") this.app.setTool("replay-pick");
-        if (r === "exit") this.stopReplay();
+        if (r === "follow" && this.replay) {
+          if (this.replay.following) this.pauseReplayFollow();
+          else {
+            this.replay.following = true;
+            this.prepareReplayFollow();
+            this.updateFollowButton();
+            if (this.replay.playing) this.followReplayView();
+          }
+        }
+        if (r === "pick") this.beginReplayPick();
+        if (r === "exit") {
+          if (this.replayPicking) this.app.setTool("cursor");
+          if (this.replay) this.stopReplay();
+        }
       });
       const sync = bar.querySelector('[data-r="sync"]');
       if (sync)
@@ -1275,15 +1776,50 @@ export class ChartPane {
           if (e.target.checked) this.app.onReplayStart?.(this);
           else this.app.onReplayStop?.(this, { keepSelf: true });
         };
-      bar.querySelector('[data-r="speed"]').onchange = (e) => {
-        this.replay.speed = Number(e.target.value);
+      const speed = bar.querySelector('[data-r="speed"]');
+      speed.value = String(this.replaySpeed || 2);
+      speed.onchange = (e) => {
+        this.replaySpeed = Number(e.target.value);
+        if (!this.replay) return;
+        this.replay.speed = this.replaySpeed;
         if (this.replay.playing) {
           this.toggleReplay();
           this.toggleReplay();
         }
       };
     }
+  }
+
+  updateReplayBar() {
+    const bar = this.replayBar;
+    if (!bar || this.replay?.follower) return;
+    for (const button of bar.querySelectorAll('[data-r="back"], [data-r="play"], [data-r="fwd"], [data-r="pick"], [data-r="follow"]'))
+      button.disabled = !!this.replayPicking;
+    const sync = bar.querySelector('[data-r="sync"]');
+    if (sync) sync.disabled = !!this.replayPicking;
+    bar.querySelector(".hint").textContent = this.replayPicking ? "Select bar" : "Replay";
+    this.updateFollowButton();
+  }
+
+  startReplay(index) {
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    this.stopLive();
+    this.stopOrderFlow();
+    clearInterval(this.replayTimer);
+    this.ensureReplayTimeline();
+    this.replay = {
+      index: Math.max(1, Math.min(index, this.bars.length - 1)),
+      playing: false,
+      speed: this.replaySpeed || 2,
+      following: true,
+    };
+    this.ensureReplayBar();
+    this.replayPicking = false;
+    this.updateReplayBar();
     this.render(false);
+    // Keep the cut at the same horizontal position and retain the user's zoom.
+    if (range) this.chart.timeScale().setVisibleLogicalRange(range);
+    this.followOffset = replayFollowOffset(range, this.replayLogical());
     this.app.onReplayStart?.(this);
   }
 
@@ -1294,14 +1830,26 @@ export class ChartPane {
     while (i > 0 && this.bars[i].time + sec > endTime) i--;
     if (!this.replay) {
       this.stopLive();
-      this.replay = { index: i, playing: false, speed: 2, follower: true };
-      this.el.querySelector(".replay-bar")?.remove();
+      this.stopOrderFlow();
+      this.ensureReplayTimeline();
+      this.replay = { index: i, playing: false, speed: 2, follower: true, following: true };
+      this.replayBar?.remove();
       const tag = document.createElement("div");
       tag.className = "replay-bar follower";
       tag.innerHTML = '<span class="hint">Synced replay</span>';
-      this.el.appendChild(tag);
-    } else this.replay.index = i;
+      this.replayBar = tag;
+      if (this.app.active === this) this.app.syncToolbar();
+    } else {
+      const previous = this.replay.index;
+      if (i === previous) return;
+      this.replay.index = i;
+      if (i === previous + 1 && this.advanceReplayFast(i)) { this.followReplayView(); return; }
+    }
     this.render(false);
+    if (this.replay.follower) {
+      if (this.followOffset == null) this.prepareReplayFollow();
+      else this.followReplayView();
+    }
   }
 
   replayStep(dir) {
@@ -1312,7 +1860,8 @@ export class ChartPane {
       return;
     }
     this.replay.index = next;
-    this.render(false);
+    if (dir !== 1 || !this.advanceReplayFast(next)) this.render(false);
+    if (this.replay.playing && this.replay.following) this.followReplayView();
     this.app.onReplayBar?.(this, this.bars[next]);
   }
 
@@ -1320,24 +1869,34 @@ export class ChartPane {
     if (!this.replay) return;
     this.replay.playing = !this.replay.playing;
     clearInterval(this.replayTimer);
+    if (!this.replay.playing) this.stopFollowAnimation();
     if (this.replay.playing)
       this.replayTimer = setInterval(
         () => this.replayStep(1),
         1000 / this.replay.speed,
       );
-    const btn = this.el.querySelector('[data-r="play"]');
-    if (btn)
+    const btn = this.replayBar?.querySelector('[data-r="play"]');
+    if (btn) {
       btn.innerHTML = this.replay.playing ? "&#10074;&#10074;" : "&#9654;";
+      btn.title = this.replay.playing ? "Pause" : "Play";
+      btn.setAttribute("aria-label", btn.title);
+    }
   }
 
   stopReplay() {
+    if (this.app.replayPickPane === this) this.app.setTool("cursor");
     clearInterval(this.replayTimer);
+    this.stopFollowAnimation();
+    this.followOffset = null;
     const wasFollower = this.replay?.follower;
     this.replay = null;
-    this.el.querySelector(".replay-bar")?.remove();
+    this.replayBar?.remove();
+    this.replayBar = null;
     this.render(true);
+    this.clearReplayTimeline();
     this.startLive();
     if (!wasFollower) this.app.onReplayStop?.(this);
+    else if (this.app.active === this) this.app.syncToolbar();
   }
 
   // ---------- export ----------
@@ -1367,9 +1926,13 @@ export class ChartPane {
   }
 
   destroy() {
+    this.navigation?.destroy();
+    this.stopFollowAnimation();
     clearInterval(this.countTimer);
     this.stopLive();
+    this.stopOrderFlow();
     clearInterval(this.replayTimer);
+    this.replayBar?.remove();
     this.chart.remove();
   }
 }

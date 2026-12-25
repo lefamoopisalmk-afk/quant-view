@@ -31,38 +31,19 @@ function ptqHead(status = "") {
 }
 
 function notConnected(st, tried = false) {
-  return `<div class="ptq-box ptq-brand ptq-split">
-    <div class="ptq-col">
-      ${ptqHead()}
-      <h3 class="ptq-title">Trade it <em>for real.</em></h3>
-      <p class="ptq-lead">The quant checks run on your computer. PTQ takes the same rules further and trades the ones that pass through your own exchange or broker account.</p>
-      <div class="ptq-actions">
-        <div class="ptq-action"><a class="btn ptq" href="${esc(st.site)}" target="_blank" rel="noopener">Trade on PTQ &#8599;</a><span>New to PTQ? Start here.</span></div>
-        <div class="ptq-action"><button class="btn ptq-outline" data-ptq-retry>I already have PTQ</button><span>${tried ? "Not found. Open PTQ on this computer, then try again." : "Connect your PTQ account to this tool."}</span></div>
-      </div>
-    </div>
-    <ol class="ptq-steps">
-      <li><span>01</span><div><b>Test it here</b><p>Backtest and quant checks in this app.</p></div></li>
-      <li><span>02</span><div><b>PTQ re-tests it</b><p>On its own engine and price data, to see if the result was luck.</p></div></li>
-      <li><span>03</span><div><b>You arm it</b><p>A strategy that passes trades through your own account, with limits you set.</p></div></li>
-    </ol>
-  </div>`;
+  return `<div class="pad"><h3>PTQ connection</h3><p class="hint-text">${tried ? "No local connection was found." : "PTQ is not connected."}</p><button class="btn" data-ptq-retry>Retry connection</button></div>`;
 }
 
 // Mounts the "Check with PTQ" box. ctx = { strategy, symbol, tf, name }
 export async function mountPtqCheck(el, ctx, tried = false) {
   const st = await ptqStatus();
   if (!st.connected) {
-    el.innerHTML = notConnected(st, tried);
-    el.querySelector("[data-ptq-retry]").onclick = async () => {
-      await ptqStatus(true);
-      mountPtqCheck(el, ctx, true);
-    };
+    el.innerHTML = "";
     return;
   }
   el.innerHTML = `<div class="ptq-box ptq-brand">
     ${ptqHead(`<i></i>PTQ ${esc(st.version || "")} connected${st.licensed ? "" : " · no licence found on this computer"}`)}
-    <h3 class="ptq-title">Trade it <em>for real.</em></h3>
+    <h3 class="ptq-title">Strategy check</h3>
     <p class="ptq-lead">Send these rules to your PTQ: it re-tests them on ${esc(ticker(ctx.symbol))} ${esc(ctx.tf)} with its own engine, and a strategy that passes can trade through your own account once you arm it.</p>
     <div class="ptq-actions"><button class="btn ptq" data-ptq-check>Check with PTQ</button></div>
     <div data-ptq-out></div>
