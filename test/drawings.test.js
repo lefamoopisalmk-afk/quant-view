@@ -428,7 +428,7 @@ test("position dragging is frame-batched and adjusts only the grabbed level", as
     pane.drawings.attached({ series: pane.main, requestUpdate() {} });
     pane.drawings.setItems([createPositionDrawing("long", { time: 10, price: 100 }, 80, 10, "id")]);
     const event = (x, y) => ({ clientX: x, clientY: y, button: 0, pointerId: 1,
-      preventDefault() {}, stopPropagation() {} });
+      preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
     pane.startDrag(event(45, 80));
     listeners.pointermove(event(45, 75));
     listeners.pointermove(event(45, 70));

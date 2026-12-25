@@ -38,7 +38,7 @@ export function bindDrawingPlacement(element, {
   const move = (event) => {
     if (event.isPrimary === false) return;
     const gesture = touchGesture;
-    if (gesture?.pointerId === event.pointerId) {
+    if (gesture && gesture.pointerId === event.pointerId) {
       const point = getPoint(event);
       if (!gesture.moved &&
           Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) >= 6) {
@@ -60,7 +60,7 @@ export function bindDrawingPlacement(element, {
   };
   const up = (event) => {
     const gesture = touchGesture;
-    if (gesture?.pointerId === event.pointerId) {
+    if (gesture && gesture.pointerId === event.pointerId) {
       touchGesture = null;
       touchPointerId = null;
       if (gesture.moved) {
