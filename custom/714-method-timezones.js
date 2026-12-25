@@ -9,13 +9,11 @@ const windows = [
   { id: "1415", input: "show1415", hour: 14, label: "2-3 PM", color: "#2196F3" },
 ];
 const days = {
-  Sunday: "showSunday",
   Monday: "showMonday",
   Tuesday: "showTuesday",
   Wednesday: "showWednesday",
   Thursday: "showThursday",
   Friday: "showFriday",
-  Saturday: "showSaturday",
 };
 function localTime(seconds) {
   const parts = Object.fromEntries(clock.formatToParts(new Date(seconds * 1000)).map((part) => [part.type, part.value]));
@@ -31,13 +29,11 @@ export default {
     { key: "show0809", label: "8-9 AM", type: "select", options: ["On", "Off"], default: "On" },
     { key: "show1314", label: "1-2 PM", type: "select", options: ["On", "Off"], default: "On" },
     { key: "show1415", label: "2-3 PM", type: "select", options: ["On", "Off"], default: "On" },
-    { key: "showSunday", label: "Sunday", type: "select", options: ["On", "Off"], default: "Off" },
     { key: "showMonday", label: "Monday", type: "select", options: ["On", "Off"], default: "On" },
     { key: "showTuesday", label: "Tuesday", type: "select", options: ["On", "Off"], default: "On" },
     { key: "showWednesday", label: "Wednesday", type: "select", options: ["On", "Off"], default: "On" },
     { key: "showThursday", label: "Thursday", type: "select", options: ["On", "Off"], default: "On" },
     { key: "showFriday", label: "Friday", type: "select", options: ["On", "Off"], default: "On" },
-    { key: "showSaturday", label: "Saturday", type: "select", options: ["On", "Off"], default: "Off" },
   ],
   outputs: windows.map((window) => ({ key: `open${window.id}`, label: `${window.label} Open`, kind: "line", color: window.color, lineWidth: 1, lastValueVisible: true })),
   calc(bars, p) {
@@ -49,7 +45,8 @@ export default {
     const verticalLines = [];
     for (let i = 0; i < bars.length; i++) {
       const local = localTime(bars[i].time);
-      const allowedDay = p[days[local.weekday]] === "On";
+      const dayOption = days[local.weekday];
+      const allowedDay = !!dayOption && p[dayOption] === "On";
       for (const window of windows) {
         const inside = p[window.input] === "On" && allowedDay && local.hour === window.hour && local.minute >= 0 && local.minute < 60;
         if (inside && !wasInside[window.id]) {
@@ -57,8 +54,8 @@ export default {
           breaks[i] = true;
           rays.push({ time: bars[i].time, price: bars[i].open, color: window.color, width: 1 });
           verticalLines.push(
-            { time: bars[i].time, color: window.color, width: 1 },
-            { time: bars[i].time + 3600, color: window.color, style: "dashed", width: 1 },
+            { time: bars[i].time, color: window.color, width: 1, label: window.label },
+            { time: bars[i].time + 3600, color: window.color, width: 1, label: window.label },
           );
         }
         if (latest[window.id] !== null) levels[`open${window.id}`][i] = latest[window.id];

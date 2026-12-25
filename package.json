@@ -1,7 +1,7 @@
 {
   "name": "quant-view",
   "version": "1.0.0",
-  "description": "Quant View is a free trading terminal with charts, indicators, drawings, alerts, screener, heatmap, strategy tester, bar replay and paper trading.",
+  "description": "Quant View is a free gold spot charting terminal with indicators, drawings, alerts, strategy testing, and bar replay.",
   "type": "module",
   "private": true,
   "engines": {

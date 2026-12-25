@@ -9,7 +9,7 @@
     <title>Quant View - Free Gold Trading Terminal</title>
     <meta
       name="description"
-      content="Quant View is a free, gold-focused trading terminal created by Lefa Moopisa, with charts, indicators, drawing tools, alerts, strategy testing, and paper trading."
+      content="Quant View is a free charting terminal for gold spot with charts, indicators, drawing tools, alerts, strategy testing, and bar replay."
     />
     <meta name="author" content="Lefa Moopisa" />
     <meta name="robots" content="index, follow" />
@@ -39,7 +39,7 @@
         "url": "https://quant-view.onrender.com/",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Web browser",
-        "description": "A free, gold-focused trading terminal with charts, indicators, drawing tools, alerts, strategy testing, and paper trading.",
+        "description": "A free charting terminal for gold spot with charts, indicators, drawing tools, alerts, strategy testing, and bar replay.",
         "author": {
           "@type": "Person",
           "name": "Lefa Moopisa",
@@ -158,11 +158,9 @@
     </header>
     <div id="replayControls" class="replay-controls hidden" role="region" aria-label="Replay controls"></div>
     <div id="panelsMenu" class="panels-menu hidden" aria-label="Analysis panels">
-      <button data-panel="tester">Strategy tester</button><button data-panel="screener">Screener</button>
       <button data-panel="heatmap">Market heatmap</button><button data-panel="orderbook">Order book</button><button data-panel="seasonals">Seasonals</button>
-      <button data-panel="financials">Financials</button><button data-panel="paper">Paper trading</button>
-      <button data-panel="editor">Indicator editor</button><button data-panel="ptq">PTQ</button>
-      <button data-panel="close">Hide analysis panel</button>
+      <button data-panel="editor">Indicator editor</button>
+      <button data-panel="close">Return to chart</button>
     </div>
 
   <div class="main">
@@ -171,17 +169,12 @@
         <div id="grid" class="grid"></div>
         <div id="bottom" class="bottom collapsed panel-hidden">
           <div class="tabs" id="bottomTabs">
-            <button data-tab="tester" class="active">Strategy tester</button>
-            <button data-tab="screener">Screener</button>
             <button data-tab="heatmap">Market heatmap</button>
             <button data-tab="orderbook">Order book</button>
             <button data-tab="seasonals">Seasonals</button>
-            <button data-tab="financials">Financials</button>
-            <button data-tab="paper">Paper trading</button>
             <button data-tab="editor">Indicator editor</button>
-          <button data-tab="ptq">PTQ</button>
             <div class="spacer"></div>
-            <button id="bottomToggle" class="icon" title="Hide analysis panel" aria-label="Hide analysis panel">
+            <button id="bottomToggle" class="icon" title="Return to chart" aria-label="Return to chart">
               <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>

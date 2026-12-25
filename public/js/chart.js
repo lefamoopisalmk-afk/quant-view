@@ -194,6 +194,9 @@ export class ChartPane {
       canNavigate: () => this.app.tool === "cursor",
       manual: () => this.pauseReplayFollow(),
       adjustFollow: (range) => this.adjustReplayFollow(range),
+      getPriceScale: () => this.chart.priceScale("right"),
+      getPaneHeight: () => this.chart.panes()[0]?.getHeight() || this.chartEl.clientHeight,
+      isLogarithmic: () => !!this.cfg.log,
       reset: () => {
         this.chart.priceScale("right").applyOptions({ autoScale: true });
         if (!this.shown.length) return null;
@@ -219,11 +222,21 @@ export class ChartPane {
     tools.hidden = true;
     tools.innerHTML = '<button type="button" data-settings title="Drawing settings">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM9 3l-1 3-3 1-2 4 2 2 1 4 4 3 3-1 4 1 3-4-1-3 2-3-2-4-4-1-2-2z"/></svg><span>Settings</span></button>' +
+      '<button type="button" data-lock title="Lock drawing" aria-label="Lock drawing" aria-pressed="false">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"/></svg><span>Lock</span></button>' +
       '<button type="button" data-delete title="Delete selected drawing (Delete)" aria-label="Delete selected drawing">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' +
       '<span>Delete drawing</span></button>';
     tools.querySelector("[data-settings]").addEventListener("click", () => {
       if (this.drawings.selected) this.app.openDrawingSettings(this, this.drawings.selected);
+    });
+    tools.querySelector("[data-lock]").addEventListener("click", () => {
+      const drawing = this.drawings.selected;
+      if (!drawing) return;
+      drawing.locked = !drawing.locked;
+      this.onDrawingSelectionChanged(drawing);
+      this.drawings.update();
+      this.app.saveDrawings(this.cfg.symbol, this.drawings.items);
     });
     tools.querySelector("[data-delete]").addEventListener("click", () => {
       this.app.setActive(this);
@@ -236,6 +249,46 @@ export class ChartPane {
 
   onDrawingSelectionChanged(drawing) {
     if (this.selectionTools) this.selectionTools.hidden = !drawing;
+    const lock = this.selectionTools?.querySelector("[data-lock]");
+    if (lock) {
+      const locked = !!drawing?.locked;
+      lock.title = locked ? "Unlock drawing" : "Lock drawing";
+      lock.setAttribute("aria-label", lock.title);
+      lock.setAttribute("aria-pressed", String(locked));
+      lock.querySelector("span").textContent = locked ? "Unlock" : "Lock";
+      lock.querySelector("path").setAttribute("d", locked
+        ? "M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"
+        : "M7 10V7a5 5 0 0 1 9.2-2.8M5 10h14v11H5z");
+    }
+    this.updateTimeAxisHighlight();
+  }
+
+  isCandlestickAt(clientX, clientY) {
+    if (this.cfg.type !== "candles" || !this.shown?.length) return false;
+    const rect = this.chartEl.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    const scale = this.chart.timeScale();
+    const height = this.chart.panes()[0]?.getHeight() || rect.height;
+    if (x < 0 || x > scale.width() || y < 0 || y > height) return false;
+    let index = -1, center = null, distance = Infinity;
+    for (let i = 0; i < this.shown.length; i++) {
+      const xAt = scale.timeToCoordinate(this.toChart(this.shown[i].time));
+      if (!Number.isFinite(xAt)) continue;
+      const d = Math.abs(x - xAt);
+      if (d < distance) { index = i; center = xAt; distance = d; }
+    }
+    if (index < 0) return false;
+    const bar = this.shown[index];
+    const spacing = [index - 1, index + 1]
+      .filter((i) => i >= 0 && i < this.shown.length)
+      .map((i) => scale.timeToCoordinate(this.toChart(this.shown[i].time)))
+      .filter(Number.isFinite)
+      .map((xAt) => Math.abs(xAt - center))
+      .filter((distance) => distance > 0);
+    const halfWidth = Math.max(3, Math.min(18, (spacing.length ? Math.min(...spacing) : 8) * 0.48));
+    const high = this.main.priceToCoordinate(bar.high), low = this.main.priceToCoordinate(bar.low);
+    return Number.isFinite(high) && Number.isFinite(low) && Math.abs(x - center) <= halfWidth &&
+      y >= Math.min(high, low) - 5 && y <= Math.max(high, low) + 5;
   }
 
   // ---------- setup ----------
@@ -348,10 +401,16 @@ export class ChartPane {
       const now = performance.now();
       const maybeDouble = chartTap && now - chartTap.time < 450 &&
         Math.hypot(e.clientX - chartTap.x, e.clientY - chartTap.y) < 24;
+      const rect = this.chartEl.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      const onPriceScale = x > this.chart.timeScale().width();
+      const onDrawing = !!this.drawings.hitTest(x, y);
+      const onCandle = !!maybeDouble && this.isCandlestickAt(e.clientX, e.clientY);
       chartTouchCandidate = {
-        pointerId: e.pointerId, x: e.clientX, y: e.clientY, maybeDouble: !!maybeDouble, moved: false,
+        pointerId: e.pointerId, x: e.clientX, y: e.clientY,
+        maybeDouble: !!maybeDouble, canOpenSettings: !!(onPriceScale || onDrawing || onCandle), moved: false,
       };
-      if (maybeDouble) {
+      if (maybeDouble && chartTouchCandidate.canOpenSettings) {
         this.chartSettingsTouchPointerId = e.pointerId;
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -369,18 +428,24 @@ export class ChartPane {
       chartTouchCandidate = null;
       this.chartSettingsTouchPointerId = null;
       if (candidate.maybeDouble && !candidate.moved) {
-        chartTap = null;
-        e.preventDefault();
-        e.stopPropagation();
         const chartRect = this.chartEl.getBoundingClientRect();
         if (e.clientX - chartRect.left > this.chart.timeScale().width()) {
+          chartTap = null;
+          e.preventDefault();
+          e.stopPropagation();
           this.navigation?.act("reset");
           return;
         }
         const item = selectAtEvent(e);
-        this.mobileSettingsOpenedAt = performance.now();
-        if (item) this.app.openDrawingSettings(this, item);
-        else if (this.cfg.type === "candles") this.app.openCandlestickSettings(this);
+        const onCandle = this.isCandlestickAt(e.clientX, e.clientY);
+        if (item || onCandle) {
+          chartTap = null;
+          e.preventDefault();
+          e.stopPropagation();
+          this.mobileSettingsOpenedAt = performance.now();
+          if (item) this.app.openDrawingSettings(this, item);
+          else this.app.openCandlestickSettings(this);
+        } else chartTap = null;
       } else {
         chartTap = candidate.moved ? null : { time: performance.now(), x: e.clientX, y: e.clientY };
       }
@@ -402,16 +467,242 @@ export class ChartPane {
         return;
       }
       const item = selectAtEvent(e);
+      if (!item && !this.isCandlestickAt(e.clientX, e.clientY)) return;
       e.preventDefault();
       e.stopPropagation();
       if (item) this.app.openDrawingSettings(this, item);
-      else if (this.cfg.type === "candles") this.app.openCandlestickSettings(this);
+      else this.app.openCandlestickSettings(this);
     }, true);
     this.chartEl.addEventListener("contextmenu", (e) => {
       if (this.app.tool === "cursor" && selectAtEvent(e)) e.preventDefault();
     });
     this.drawings = new DrawingLayer(this);
     this.makeMainSeries();
+    this.setupPriceScaleActions();
+    this.setupTimeAxisHighlights();
+  }
+
+  setupTimeAxisHighlights() {
+    const highlight = document.createElement("div");
+    highlight.className = "time-axis-highlight-layer";
+    highlight.hidden = true;
+    this.el.append(highlight);
+    this.timeAxisHighlightEl = highlight;
+    this.timeAxisRangeHandler = () => this.updateTimeAxisHighlight();
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.timeAxisRangeHandler);
+    if (typeof ResizeObserver === "function") {
+      this.timeAxisResizeObserver = new ResizeObserver(() => this.updateTimeAxisHighlight());
+      this.timeAxisResizeObserver.observe(this.el);
+    }
+  }
+
+  updateTimeAxisHighlight() {
+    const highlight = this.timeAxisHighlightEl;
+    if (!highlight || !this.drawings) return;
+    const plotWidth = this.chart.timeScale().width();
+    const markers = [
+      ...this.drawings.items
+        .filter((drawing) => drawing.type === "vline" && drawing.points?.length)
+        .map((drawing) => ({ time: drawing.points[0].time, color: drawing.color })),
+      ...(this.drawings.indicatorVerticals || []).map((line) => ({ ...line })),
+    ].map((marker) => ({ ...marker, x: this.timeToX(marker.time) }))
+      .filter((marker) => Number.isFinite(marker.x) && marker.x >= 0 && marker.x <= plotWidth)
+      .sort((a, b) => a.x - b.x || String(a.label || "").localeCompare(String(b.label || "")));
+    if (!markers.length) {
+      highlight.hidden = true;
+      highlight.replaceChildren();
+      return;
+    }
+    const utc = !!this.app.settings.utc;
+    if (!this.timeAxisFormatters || this.timeAxisFormatters.utc !== utc) {
+      const timeZone = utc ? "UTC" : undefined;
+      this.timeAxisFormatters = {
+        utc,
+        day: new Intl.DateTimeFormat(undefined, {
+          weekday: "short", month: "short", day: "numeric", timeZone,
+        }),
+        time: new Intl.DateTimeFormat(undefined, {
+          hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone,
+        }),
+      };
+    }
+    highlight.innerHTML = markers.map((marker) => {
+      const date = new Date(marker.time * 1000);
+      const day = this.timeAxisFormatters.day.format(date);
+      const time = this.timeAxisFormatters.time.format(date);
+      return `<div class="time-axis-label" style="--time-axis-marker:${esc(marker.color || css("--accent"))}">` +
+        (marker.label ? `<span class="time-axis-zone">${esc(marker.label)}</span>` : "") +
+        `<span class="time-axis-day">${esc(day)}</span><span class="time-axis-time">${esc(time)}</span></div>`;
+    }).join("");
+    highlight.hidden = false;
+    const laneEnds = [];
+    [...highlight.children].forEach((label, index) => {
+      const marker = markers[index];
+      label.style.maxWidth = `${Math.max(40, Math.min(280, plotWidth - 8))}px`;
+      const width = label.getBoundingClientRect().width;
+      const left = Math.max(0, Math.min(plotWidth - width, marker.x - width / 2));
+      let lane = laneEnds.findIndex((end) => left >= end + 3);
+      if (lane < 0) lane = laneEnds.length;
+      laneEnds[lane] = left + width;
+      label.style.left = `${left}px`;
+      label.style.bottom = `${2 + lane * 20}px`;
+    });
+    highlight.style.height = `${Math.max(24, laneEnds.length * 20 + 4)}px`;
+  }
+
+  setupPriceScaleActions() {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "price-scale-add";
+    add.setAttribute("aria-label", "Add price action");
+    add.textContent = "+";
+    add.hidden = true;
+    const menu = document.createElement("div");
+    menu.className = "price-scale-menu hidden";
+    menu.setAttribute("role", "menu");
+    const alarmTag = document.createElement("div");
+    alarmTag.className = "chart-alarm-tag";
+    alarmTag.hidden = true;
+    this.el.append(add, menu, alarmTag);
+    this.priceScaleAdd = add;
+    this.priceScaleMenu = menu;
+    this.alarmTagEl = alarmTag;
+    this.chartEl.addEventListener("pointermove", (event) => {
+      const rect = this.chartEl.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const paneHeight = this.chart.panes()[0]?.getHeight() || rect.height;
+      this.updateAlarmHover(y, paneHeight);
+      if (this.app.tool !== "cursor" || x < 0 || x > rect.width) {
+        this.hidePriceScaleAction();
+        return;
+      }
+      this.showPriceScaleActionAt(y);
+    }, true);
+    this.chartEl.addEventListener("pointerleave", (event) => {
+      if (add.contains(event.relatedTarget) || menu.contains(event.relatedTarget) || alarmTag.contains(event.relatedTarget)) return;
+      if (!this.coarsePointer()) this.hidePriceScaleAction();
+      alarmTag.hidden = true;
+    });
+    add.addEventListener("pointerdown", (event) => { event.stopPropagation(); });
+    add.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!Number.isFinite(this.scaleActionPrice)) return;
+      if (this.coarsePointer()) {
+        this.addHorizontalLineAtPrice(this.scaleActionPrice);
+        this.hidePriceScaleAction();
+        return;
+      }
+      const r = this.el.getBoundingClientRect();
+      const y = Number.parseFloat(add.style.top) || 0;
+      const label = this.scaleActionPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      menu.innerHTML = `<button type="button" role="menuitem" data-scale-action="horizontal">Draw horizontal line at ${label}</button>`;
+      menu.classList.remove("hidden");
+      const menuHeight = menu.offsetHeight || 172;
+      menu.style.top = `${Math.max(6, Math.min(r.height - menuHeight - 6, y + 18))}px`;
+      add.hidden = true;
+    });
+    menu.addEventListener("pointerdown", (event) => { event.stopPropagation(); });
+    alarmTag.addEventListener("pointerdown", (event) => { event.stopPropagation(); });
+    alarmTag.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-delete-alarm]");
+      if (!button) return;
+      button.disabled = true;
+      try {
+        await api.del(`/api/alerts/${encodeURIComponent(button.dataset.deleteAlarm)}`);
+        alarmTag.hidden = true;
+        await this.app.refreshChartAlerts();
+      } catch {
+        button.disabled = false;
+      }
+    });
+    menu.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-scale-action]")?.dataset.scaleAction;
+      if (!action) return;
+      const price = this.scaleActionPrice;
+      this.hidePriceScaleAction();
+      this.app.setActive(this);
+      if (action !== "horizontal") return;
+      this.addHorizontalLineAtPrice(price);
+    });
+    this.closeScaleMenuHandler = (event) => {
+      if (event.target !== add && !add.contains(event.target) && !menu.contains(event.target))
+        this.hidePriceScaleAction();
+    };
+    document.addEventListener("pointerdown", this.closeScaleMenuHandler);
+  }
+
+  coarsePointer() {
+    return typeof matchMedia === "function" && matchMedia("(hover: none), (pointer: coarse)").matches;
+  }
+
+  showPriceScaleActionAt(y) {
+    const add = this.priceScaleAdd;
+    const rect = this.chartEl.getBoundingClientRect();
+    const paneHeight = this.chart.panes()[0]?.getHeight() || rect.height;
+    const price = this.main?.coordinateToPrice(y);
+    if (!add || !Number.isFinite(y) || y < 0 || y > paneHeight || !Number.isFinite(price)) {
+      this.hidePriceScaleAction();
+      return;
+    }
+    const plotWidth = this.chart.timeScale().width();
+    this.scaleActionPrice = Math.round(price * 100) / 100;
+    const size = this.coarsePointer() ? 32 : 20;
+    add.style.left = `${Math.max(0, plotWidth - size - 6)}px`;
+    add.style.top = `${Math.max(0, Math.min(rect.height - size - 2, y - size / 2))}px`;
+    add.title = `Add a horizontal line at ${this.scaleActionPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    add.classList.toggle("touch-action", this.coarsePointer());
+    add.hidden = false;
+    clearTimeout(this.priceActionTimer);
+    this.priceActionTimer = this.coarsePointer()
+      ? setTimeout(() => this.hidePriceScaleAction(), 2000)
+      : null;
+  }
+
+  hidePriceScaleAction() {
+    clearTimeout(this.priceActionTimer);
+    this.priceActionTimer = null;
+    if (this.priceScaleAdd) {
+      this.priceScaleAdd.hidden = true;
+      this.priceScaleAdd.classList.remove("touch-action");
+    }
+    this.priceScaleMenu?.classList.add("hidden");
+  }
+
+  addHorizontalLineAtPrice(price) {
+    if (!Number.isFinite(price)) return false;
+    const item = {
+      id: newUid(), type: "hline", color: css("--accent"),
+      points: [{ time: this.shown.at(-1)?.time ?? this.bars.at(-1)?.time ?? 0, price }],
+    };
+    this.drawings.items.push(item);
+    this.drawings.selected = item;
+    this.drawings.update();
+    this.app.saveDrawings(this.cfg.symbol, this.drawings.items);
+    return true;
+  }
+
+  updateAlarmHover(y, paneHeight) {
+    const tag = this.alarmTagEl;
+    if (!tag || this.app.tool !== "cursor" || y < 0 || y > paneHeight) {
+      if (tag) tag.hidden = true;
+      return;
+    }
+    const hit = (this.drawings.alerts || [])
+      .map((alert) => ({ alert, y: this.main?.priceToCoordinate(alert.price) }))
+      .filter((entry) => Number.isFinite(entry.y) && Math.abs(entry.y - y) <= 7)
+      .sort((a, b) => Math.abs(a.y - y) - Math.abs(b.y - y))[0];
+    if (!hit) {
+      tag.hidden = true;
+      return;
+    }
+    tag.innerHTML = `<span>${esc(hit.alert.label)}</span><button type="button" data-delete-alarm="${esc(hit.alert.alertId)}" title="Delete alarm" aria-label="Delete alarm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`;
+    const plotWidth = this.chart.timeScale().width();
+    tag.style.maxWidth = `${Math.max(80, Math.min(340, plotWidth - 16))}px`;
+    tag.style.top = `${Math.max(3, Math.min(paneHeight - 25, hit.y - 12))}px`;
+    tag.hidden = false;
+    tag.style.left = `${Math.max(8, plotWidth - tag.getBoundingClientRect().width - 10)}px`;
   }
 
   applyTheme() {
@@ -558,7 +849,7 @@ export class ChartPane {
     this.stopFollowAnimation();
     this.followOffset = null;
     this.stopOrderFlow();
-    clearInterval(this.replayTimer);
+    this.stopReplayAnimation();
     this.clearReplayTimeline();
     this.replay = null;
     this.replayBar?.remove();
@@ -579,7 +870,7 @@ export class ChartPane {
       this.notes = r.notes || [];
       this.bars = r.candles;
       this.mtf = {};
-      clearInterval(this.replayTimer);
+      this.stopReplayAnimation();
       this.clearReplayTimeline();
       this.replay = null;
       this.replayBar?.remove();
@@ -631,12 +922,17 @@ export class ChartPane {
   }
 
   positionBars() {
+    if (this.replay?.drawingBars) {
+      return { bars: this.replay.drawingBars, count: this.replay.drawingBars.length };
+    }
     return { bars: this.bars, count: this.replay ? Math.min(this.bars.length, this.replay.index + 1) : this.bars.length };
   }
 
   visibleBars() {
     const raw = this.replay
-      ? this.bars.slice(0, this.replay.index + 1)
+      ? this.replay.currentBar
+        ? [...this.bars.slice(0, this.replay.index + 1), this.replay.currentBar]
+        : this.bars.slice(0, this.replay.index + 1)
       : this.bars;
     switch (this.cfg.type) {
       case "heikin":
@@ -1059,9 +1355,12 @@ export class ChartPane {
 
   // ---------- legend ----------
   onCrosshair(p) {
-    const hovered = this.app.tool === "cursor" && p.point && !p.paneIndex
+    if (this.coarsePointer() && this.app.tool === "cursor" && p.point && !p.paneIndex)
+      this.showPriceScaleActionAt(p.point.y);
+    const hit = this.app.tool === "cursor" && p.point && !p.paneIndex
       ? this.drawings.hitTest(p.point.x, p.point.y) : null;
-    this.drawings.setHovered(hovered && ["long", "short"].includes(hovered.type) ? hovered : null);
+    this.chartEl.classList.toggle("drawing-hover", !!hit && !hit.locked);
+    this.drawings.setHovered(hit && ["long", "short"].includes(hit.type) ? hit : null);
     const i =
       p.logical != null && p.point
         ? Math.max(0, Math.min(this.shown.length - 1, Math.round(p.logical)))
@@ -1071,15 +1370,15 @@ export class ChartPane {
       this.app.syncCrosshair(this, p);
   }
 
-  updateLegend(index = null) {
+  updateLegend(index = null, barOverride = null) {
     const n = this.shown.length;
     const i = index ?? n - 1;
     this.legendIndex = i;
-    const b = this.shown[i],
+    const b = barOverride || this.shown[i],
       prev = this.shown[i - 1];
     const chg = b && prev ? ((b.close - prev.close) / prev.close) * 100 : null;
     const cls = chg == null ? "" : chg >= 0 ? "up" : "down";
-    const name = `${displayTicker(this.cfg.symbol)} · ${this.cfg.tf} · ${this.provider || exchange(this.cfg.symbol)}`;
+    const name = `${displayTicker(this.cfg.symbol)} · ${this.cfg.tf}`;
     let html = `<div class="row"><span class="title" data-act="symbol">${esc(name)}</span>`;
     if (b)
       html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
@@ -1104,8 +1403,10 @@ export class ChartPane {
       const action = this.cfg.legendFolded ? "Show indicators" : "Hide indicators";
       html += `</div><button type="button" class="fold" data-act="fold" aria-label="${action}" title="${action}" aria-expanded="${!this.cfg.legendFolded}" aria-controls="${this.legendListId}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>`;
     }
-    for (const note of this.notes || [])
+    for (const note of this.notes || []) {
+      if (ticker(this.cfg.symbol) === "XAUUSD" && /Spot XAU\/USD from BiQuote/i.test(note)) continue;
       html += `<div class="row note">${esc(note)}</div>`;
+    }
     const foldFocused = this.legendEl.querySelector('[data-act="fold"]') === document.activeElement;
     this.legendEl.innerHTML = html;
     if (foldFocused) this.legendEl.querySelector('[data-act="fold"]')?.focus({ preventScroll: true });
@@ -1325,6 +1626,12 @@ export class ChartPane {
       handle = item ? d.handleAt(item, x0, y0) : -1;
     }
     if (!item) return;
+    if (item.locked) {
+      this.app.setActive?.(this);
+      d.selected = item;
+      d.update();
+      return;
+    }
     let priceLevelHandle = ["long", "short"].includes(item.type) && (handle === 1 || handle === 2);
     if (handle < 0) {
       handle = d.levelHandleAt(item, x0, y0);
@@ -1442,6 +1749,35 @@ export class ChartPane {
     return true;
   }
 
+  moveSelectedDrawingWithKey(key, larger = false) {
+    const drawing = this.drawings.selected;
+    if (!drawing || this.app.tool !== "cursor") return false;
+    const direction = {
+      a: [-1, 0], arrowleft: [-1, 0],
+      d: [1, 0], arrowright: [1, 0],
+      w: [0, -1], arrowup: [0, -1],
+      s: [0, 1], arrowdown: [0, 1],
+    }[String(key).toLowerCase()];
+    if (!direction) return false;
+    if (drawing.locked) return true;
+    const [dx, dy] = direction, amount = larger ? 5 : 1;
+    const points = drawing.points.map((point) => {
+      const logical = this.logicalOf(point.time);
+      const time = logical == null ? point.time : this.timeOfLogical(logical + dx * amount);
+      const y = this.main.priceToCoordinate(point.price);
+      const price = y == null ? point.price : this.main.coordinateToPrice(y + dy * amount);
+      return {
+        ...point,
+        time: Number.isFinite(time) ? time : point.time,
+        price: Number.isFinite(price) ? price : point.price,
+      };
+    });
+    drawing.points = points;
+    this.drawings.update();
+    this.app.saveDrawings(this.cfg.symbol, this.drawings.items);
+    return true;
+  }
+
   clearDrawings() {
     this.drawings.items = [];
     this.drawings.selected = null;
@@ -1452,6 +1788,8 @@ export class ChartPane {
 
   setInteractive(on) {
     this.chart.applyOptions({ handleScroll: on, handleScale: on });
+    this.chartEl.classList.toggle("can-pan", on);
+    if (!on) this.chartEl.classList.remove("is-panning", "drawing-hover");
     this.lastPathPress = null;
     if (this.drawings.temp) {
       this.drawings.temp = null;
@@ -1659,10 +1997,10 @@ export class ChartPane {
 
   // Reuse chart series for common causal indicators during forward playback.
   // Complex indicators and backward jumps use the full renderer.
-  advanceReplayFast(next) {
+  advanceReplayFast(next, replacingCurrent = false) {
     const supported = ["candles", "hollow", "bars", "line", "linemarkers", "step", "area", "columns"];
     const simpleIndicators = new Set(["ema", "rsi", "volume", "custom:no-gaps-candles-colors"]);
-    if (!this.replay || !this.replayTimeline || this.shown.length !== next ||
+    if (!this.replay || !this.replayTimeline || this.shown.length !== next + (replacingCurrent ? 1 : 0) ||
         !supported.includes(this.cfg.type) || this.mainType !== this.cfg.type ||
         this.cfg.compare.length || this.extraMarkers.length ||
         this.cfg.indicators.some((i) => !simpleIndicators.has(i.id) ||
@@ -1678,7 +2016,7 @@ export class ChartPane {
       }
       this.shown = bars;
       const bar = bars.at(-1), time = this.toChart(bar.time);
-      this.times.push(time);
+      this.times = bars.map((b) => this.toChart(b.time));
       for (const { ind, res, outs, series } of updates) {
         this.indResults[ind.uid] = res;
         if (ind.hidden) continue;
@@ -1711,6 +2049,89 @@ export class ChartPane {
       // Restore all series through the normal renderer if an update cannot be applied.
       return false;
     }
+  }
+
+  replayCandleAt(index, progress) {
+    const bar = this.bars[index], p = Math.max(0, Math.min(1, progress));
+    // OHLC history does not contain the original ticks. Walk through the known
+    // extremes in a consistent order so replay reveals the open and both wicks.
+    const path = bar.close >= bar.open
+      ? [bar.open, bar.low, bar.high, bar.close]
+      : [bar.open, bar.high, bar.low, bar.close];
+    const scaled = p * 3, segment = Math.min(2, Math.floor(scaled));
+    const part = scaled - segment;
+    const close = path[segment] + (path[segment + 1] - path[segment]) * part;
+    const visited = path.slice(0, segment + 1);
+    visited.push(close);
+    return {
+      ...bar,
+      high: Math.max(...visited),
+      low: Math.min(...visited),
+      close,
+      volume: (bar.volume || 0) * p,
+    };
+  }
+
+  updateReplayFrame(index, progress, now) {
+    const current = this.replayCandleAt(index, progress);
+    const wasForming = !!this.replay.currentBar;
+    this.replay.currentBar = current;
+    const simple = ["candles", "hollow", "bars", "line", "linemarkers", "step", "area", "baseline", "columns"];
+    if (simple.includes(this.cfg.type) && this.mainType === this.cfg.type) {
+      if (this.shown.length === index) this.shown.push(current);
+      else this.shown[index] = current;
+      const time = this.toChart(current.time);
+      if (this.times.length === index) this.times.push(time);
+      else this.times[index] = time;
+      this.main.update(this.pointFor(current));
+      this.volume?.update(this.volPoint(current));
+      if (!wasForming || now - (this.replay.legendAt || 0) >= 100) {
+        this.replay.legendAt = now;
+        this.updateLegend();
+      }
+      if (!wasForming && this.replay.following) this.followReplayView();
+      return;
+    }
+    // Derived chart types need their transformed data rebuilt. Keep that work
+    // bounded on slower phones while still revealing the forming bar.
+    if (!wasForming || now - (this.replay.renderAt || 0) >= 50) {
+      this.replay.renderAt = now;
+      this.render(false);
+      if (!wasForming && this.replay.following) this.followReplayView();
+    }
+  }
+
+  stopReplayAnimation() {
+    if (this.replayFrame != null) cancelAnimationFrame(this.replayFrame);
+    this.replayFrame = null;
+  }
+
+  animateReplay(now) {
+    this.replayFrame = null;
+    const replay = this.replay;
+    if (!replay?.playing) return;
+    const next = replay.index + 1;
+    if (next >= this.bars.length) {
+      this.toggleReplay();
+      return;
+    }
+    if (replay.barStartedAt == null) replay.barStartedAt = now;
+    const duration = 1000 / Math.max(0.5, replay.speed || 2);
+    const progress = (now - replay.barStartedAt) / duration;
+    if (progress >= 1) {
+      const hadCurrent = !!replay.currentBar;
+      replay.currentBar = null;
+      replay.index = next;
+      replay.barStartedAt = null;
+      if (!this.advanceReplayFast(next, hadCurrent)) this.render(false);
+      this.app.onReplayBar?.(this, this.bars[next]);
+      // Start the next candle from this rendered frame. A delayed frame never
+      // skips several historical candles to catch up.
+      replay.barStartedAt = now;
+    } else {
+      this.updateReplayFrame(next, progress, now);
+    }
+    if (replay.playing) this.replayFrame = requestAnimationFrame((time) => this.animateReplay(time));
   }
 
   beginReplayPick() {
@@ -1779,13 +2200,17 @@ export class ChartPane {
       const speed = bar.querySelector('[data-r="speed"]');
       speed.value = String(this.replaySpeed || 2);
       speed.onchange = (e) => {
-        this.replaySpeed = Number(e.target.value);
-        if (!this.replay) return;
-        this.replay.speed = this.replaySpeed;
-        if (this.replay.playing) {
-          this.toggleReplay();
-          this.toggleReplay();
+        const nextSpeed = Number(e.target.value);
+        const replay = this.replay;
+        const now = replay?.playing ? performance.now() : replay?.pausedAt;
+        if (replay && replay.barStartedAt != null && Number.isFinite(now)) {
+          const oldDuration = 1000 / Math.max(0.5, replay.speed || 2);
+          const progress = Math.max(0, Math.min(1, (now - replay.barStartedAt) / oldDuration));
+          replay.barStartedAt = now - progress * (1000 / nextSpeed);
         }
+        this.replaySpeed = nextSpeed;
+        if (!this.replay) return;
+        this.replay.speed = nextSpeed;
       };
     }
   }
@@ -1805,7 +2230,7 @@ export class ChartPane {
     const range = this.chart.timeScale().getVisibleLogicalRange();
     this.stopLive();
     this.stopOrderFlow();
-    clearInterval(this.replayTimer);
+    this.stopReplayAnimation();
     this.ensureReplayTimeline();
     this.replay = {
       index: Math.max(1, Math.min(index, this.bars.length - 1)),
@@ -1854,6 +2279,12 @@ export class ChartPane {
 
   replayStep(dir) {
     if (!this.replay) return;
+    if (this.replay.playing) this.toggleReplay();
+    if (this.replay.currentBar) {
+      this.replay.currentBar = null;
+      this.replay.barStartedAt = null;
+      this.render(false);
+    }
     const next = this.replay.index + dir;
     if (next < 1 || next >= this.bars.length) {
       if (this.replay.playing) this.toggleReplay();
@@ -1867,14 +2298,18 @@ export class ChartPane {
 
   toggleReplay() {
     if (!this.replay) return;
-    this.replay.playing = !this.replay.playing;
-    clearInterval(this.replayTimer);
-    if (!this.replay.playing) this.stopFollowAnimation();
-    if (this.replay.playing)
-      this.replayTimer = setInterval(
-        () => this.replayStep(1),
-        1000 / this.replay.speed,
-      );
+    if (this.replay.playing) {
+      this.replay.playing = false;
+      this.replay.pausedAt = performance.now();
+      this.stopReplayAnimation();
+      this.stopFollowAnimation();
+    } else {
+      this.replay.playing = true;
+      if (this.replay.pausedAt != null && this.replay.barStartedAt != null)
+        this.replay.barStartedAt += performance.now() - this.replay.pausedAt;
+      this.replay.pausedAt = null;
+      this.replayFrame = requestAnimationFrame((now) => this.animateReplay(now));
+    }
     const btn = this.replayBar?.querySelector('[data-r="play"]');
     if (btn) {
       btn.innerHTML = this.replay.playing ? "&#10074;&#10074;" : "&#9654;";
@@ -1885,7 +2320,7 @@ export class ChartPane {
 
   stopReplay() {
     if (this.app.replayPickPane === this) this.app.setTool("cursor");
-    clearInterval(this.replayTimer);
+    this.stopReplayAnimation();
     this.stopFollowAnimation();
     this.followOffset = null;
     const wasFollower = this.replay?.follower;
@@ -1926,12 +2361,21 @@ export class ChartPane {
   }
 
   destroy() {
+    if (this.closeScaleMenuHandler) document.removeEventListener("pointerdown", this.closeScaleMenuHandler);
+    this.hidePriceScaleAction();
+    this.priceScaleAdd?.remove();
+    this.priceScaleMenu?.remove();
+    this.alarmTagEl?.remove();
+    this.timeAxisHighlightEl?.remove();
+    this.timeAxisResizeObserver?.disconnect();
+    if (this.timeAxisRangeHandler)
+      this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.timeAxisRangeHandler);
     this.navigation?.destroy();
     this.stopFollowAnimation();
     clearInterval(this.countTimer);
     this.stopLive();
     this.stopOrderFlow();
-    clearInterval(this.replayTimer);
+    this.stopReplayAnimation();
     this.replayBar?.remove();
     this.chart.remove();
   }

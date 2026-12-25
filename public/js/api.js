@@ -90,6 +90,6 @@ export const ticker = (id) => {
 };
 export const displayTicker = (id) => {
   const symbol = ticker(id);
-  return symbol === "PAXGUSDT" ? "GOLD" : symbol;
+  return symbol === "PAXGUSDT" || symbol === "XAUUSD" ? "GOLD" : symbol;
 };
 export const exchange = (id) => String(id || "").split(":")[0];

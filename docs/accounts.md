@@ -53,7 +53,7 @@ In production, startup refuses an HTTP public origin. The application also check
 - Uploaded CSVs are limited to 20 MB each and 100 MB total per account. Custom indicators are limited to 1 MB each and 10 MB total per account.
 - In hosted mode, custom JavaScript is syntax-checked and run only in that user's browser. It is not executed by the server.
 - Server-side alerts support built-in indicators. Hosted alert webhooks are limited to HTTPS Discord, Slack, and Telegram hosts.
-- The hosted chart API locks chart candles, symbol lookup and saved watchlists to `BINANCE:PAXGUSDT`. This is a Binance-traded gold-backed token, not spot XAUUSD.
+- The hosted chart API locks chart candles, symbol lookup and saved watchlists to `FX:XAUUSD`. It uses OANDA spot gold when an OANDA feed is configured, otherwise BiQuote's public XAU/USD spot candles from ScoreCM. That feed is not FXCM, so small broker quote differences can remain.
 - The PTQ connector and local shutdown endpoint are disabled when accounts are enabled.
 
 Anyone who can reach the public site can register an account. There is no administrator approval or account deletion screen yet. Restrict registration at the reverse proxy if the service should be invitation-only, and maintain database backups and a deletion process before accepting real users.

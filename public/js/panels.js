@@ -11,13 +11,13 @@ import {
   exchange,
 } from "./api.js";
 import { INDICATORS, BY_ID, validateIndicator } from "../lib/indicators.js";
-import { mountPtqCheck, renderPtqTab } from "./ptq.js";
-import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
+import { renderNews, renderSeasonals } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { moveSymbol, shownLists, sortSymbols, SORTS } from "./watchlist.js";
 import { syncBrackets } from "./paper.js";
 import { mountOrderBook } from "./order-book.js";
+import { GOLD_SYMBOL } from "../lib/default-state.js";
 import {
   backtest,
   tradesCsv,
@@ -210,9 +210,9 @@ const defaultRule = () => ({
 export function initPanels(app) {
   const side = $("#sideBody"),
     bottom = $("#bottomBody"),
-    bottomEl = $("#bottom"), sideEl = $(".side");
+    bottomEl = $("#bottom"), sideEl = $(".side"), centerEl = $(".center"), mainEl = $(".main");
   let sideTab = "watchlist",
-    bottomTab = "tester";
+    bottomTab = "editor";
   const P = {};
   let stopBook = null, bookSymbol = null;
   const closeBook = () => { stopBook?.(); stopBook = null; bookSymbol = null; };
@@ -239,7 +239,15 @@ export function initPanels(app) {
     onCollapse: () => setSideVisible(false) });
   $("#sideBtn").onclick = () => setSideVisible(sideEl.classList.contains("side-hidden"));
   $("#sideClose").onclick = () => setSideVisible(false);
-  const hideBottom = () => { bottomEl.classList.add("panel-hidden"); closeBook(); syncMarketTools(); };
+  const hideBottom = () => {
+    bottomEl.classList.add("panel-hidden");
+    centerEl.classList.remove("standalone-view");
+    mainEl.classList.remove("standalone-view");
+    $("#bottomToggle").title = "Return to chart";
+    $("#bottomToggle").setAttribute("aria-label", "Return to chart");
+    closeBook();
+    syncMarketTools();
+  };
   $("#marketHeatmapBtn").onclick = () => showBottom("heatmap", true);
   $("#orderBookBtn").onclick = () => showBottom("orderbook", true);
   const menu = $("#panelsMenu"), menuBtn = $("#panelsBtn");
@@ -260,7 +268,11 @@ export function initPanels(app) {
     else showBottom(t);
   };
   document.addEventListener("click", (e) => { if (!menu.contains(e.target) && !menuBtn.contains(e.target)) closeMenu(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeMenu();
+    if (centerEl.classList.contains("standalone-view")) hideBottom();
+  });
 
   // ---------- tabs ----------
   $("#sideTabs").onclick = (e) => {
@@ -296,6 +308,11 @@ export function initPanels(app) {
     }
     if (t !== "orderbook") closeBook();
     bottomTab = t;
+    const standalone = true;
+    centerEl.classList.toggle("standalone-view", standalone);
+    mainEl.classList.toggle("standalone-view", standalone);
+    $("#bottomToggle").title = "Return to chart";
+    $("#bottomToggle").setAttribute("aria-label", "Return to chart");
     bottomEl.classList.remove("collapsed");
     document
       .querySelectorAll("#bottomTabs [data-tab]")
@@ -313,24 +330,22 @@ export function initPanels(app) {
   const renderBottom = () => {
     if (!bottomEl.classList.contains("collapsed") && !bottomEl.classList.contains("panel-hidden"))
       ({
-        tester: renderTester,
-        screener: renderScreener,
         heatmap: renderHeatmap,
         orderbook: renderOrderBook,
         seasonals: () => renderSeasonals(bottom, app),
-        financials: () => renderFinancials(bottom, app),
-        paper: renderPaper,
         editor: renderEditor,
-        ptq: () => renderPtqTab(bottom, app),
       })[bottomTab]();
   };
   function renderOrderBook() {
     const symbol = app.active?.cfg.symbol;
     if (!symbol) return;
-    if (stopBook && bookSymbol === symbol) return;
+    // Gold spot has no consolidated exchange book here. Keep the existing Binance PAXG book as
+    // a clearly separate venue proxy so the Order book panel remains useful on the gold chart.
+    const sourceSymbol = symbol === GOLD_SYMBOL ? "BINANCE:PAXGUSDT" : symbol;
+    if (stopBook && bookSymbol === sourceSymbol) return;
     closeBook();
-    bookSymbol = symbol;
-    stopBook = mountOrderBook(bottom, symbol);
+    bookSymbol = sourceSymbol;
+    stopBook = mountOrderBook(bottom, sourceSymbol);
   }
 
   // ======================= WATCHLIST =======================
@@ -488,14 +503,8 @@ export function initPanels(app) {
   // ======================= ALERTS =======================
   async function renderAlerts() {
     side.innerHTML =
-      '<div class="pad row-flex"><button class="btn primary" id="alNew">New alert</button><button class="btn" id="alPerm">Desktop notifications</button></div><div id="alList"></div><h4 class="pad" style="margin:0;padding-bottom:0">Recent</h4><div id="alLog"></div>';
+      '<div class="pad row-flex"><button class="btn primary" id="alNew">New alert</button></div><p class="pad hint-text">In-app alert messages and sound appear only while Quant View is open.</p><div id="alList"></div><h4 class="pad" style="margin:0;padding-bottom:0">Recent</h4><div id="alLog"></div>';
     $("#alNew").onclick = () => openAlertDialog();
-    const perm = $("#alPerm");
-    if (!("Notification" in window) || Notification.permission === "granted")
-      perm.remove();
-    else
-      perm.onclick = () =>
-        Notification.requestPermission().then(() => renderAlerts());
     let list = [],
       log = [];
     try {
@@ -513,7 +522,7 @@ export function initPanels(app) {
             `<div class="card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(displayTicker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close" }[a.trigger] || a.trigger}${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
         )
         .join("") ||
-      '<div class="pad hint-text">No alerts yet. They run inside the app, so they keep firing with this tab closed as long as the app is running.</div>';
+      '<div class="pad hint-text">No alerts yet.</div>';
     $("#alLog").innerHTML =
       log
         .slice(0, 30)
@@ -613,10 +622,9 @@ export function initPanels(app) {
           message: card.querySelector("#aMsg").value.trim(),
           webhook: card.querySelector("#aHook").value.trim(),
         });
+        await app.refreshChartAlerts?.();
         app.closeModal();
         app.toast("Alert created.");
-        if ("Notification" in window && Notification.permission === "default")
-          Notification.requestPermission();
         showSide("alerts");
       } catch (e) {
         app.toast(e.message, "err");
@@ -625,16 +633,33 @@ export function initPanels(app) {
   }
 
   // ======================= CALENDAR =======================
-  let calFilter = "High", calView = "economic", calMine = false;
+  let calView = "economic", calMine = false;
+  let calendarRequest = 0;
+  let calImpactFilters = { Low: true, Medium: true, High: true, ...(app.state.calendarImpactFilters || {}) };
+  app.state.calendarImpactFilters = { ...calImpactFilters };
+  const impactLogo = (impact) => {
+    const count = impact === "High" ? 3 : impact === "Medium" ? 2 : 1;
+    const tone = impact.toLowerCase();
+    const mark = '<svg class="calendar-impact-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3c-1.1 2.2-2.1 5.2-2.1 7 0 2.1 1 3.5 3.2 4.3l3.5 1.1-2 4.1 3.2-.1 1.3 2.4 1.3-2.4 3.2.1-2-4.1 3.5-1.1c2.2-.8 3.2-2.2 3.2-4.3 0-1.8-1-4.8-2.1-7h-2c.7 2.2 1 4.4.6 5.6-.3 1-1.1 1.5-2.4 1.9l-3.2.9.8 1.7h-3.8l.8-1.7-3.2-.9c-1.3-.4-2.1-.9-2.4-1.9-.4-1.2-.1-3.4.6-5.6z"/></svg>';
+    return `<span class="calendar-impact-logos calendar-impact-${tone}" aria-hidden="true">${mark.repeat(count)}</span>`;
+  };
   async function renderCalendar() {
+    const requestId = ++calendarRequest;
     side.innerHTML = `<div class="pad row-flex"><select class="in" id="calV"><option value="economic">Economic</option><option value="earnings">Earnings</option><option value="dividends">Dividends</option></select><span class="spacer"></span>${
       calView === "economic"
-        ? '<select class="in" id="calF"><option value="all">All</option><option value="Medium">Medium + high</option><option value="High">High impact</option></select>'
+        ? `<div class="calendar-impact-filters" role="group" aria-label="USD news impact filters">${["Low", "Medium", "High"].map((impact) => `<label class="calendar-impact-filter"><input type="checkbox" data-impact-filter="${impact}" ${calImpactFilters[impact] ? "checked" : ""}>${impact}${impactLogo(impact)}</label>`).join("")}</div>`
         : `<label class="hint-text"><input type="checkbox" id="calMine" ${calMine ? "checked" : ""}> My watchlists</label>`
     }</div><div id="calList" class="pad hint-text">Loading…</div>`;
     $("#calV").value = calView;
     $("#calV").onchange = (e) => { calView = e.target.value; renderCalendar(); };
-    if ($("#calF")) { $("#calF").value = calFilter; $("#calF").onchange = (e) => { calFilter = e.target.value; renderCalendar(); }; }
+    side.querySelectorAll("[data-impact-filter]").forEach((input) => {
+      input.onchange = () => {
+        calImpactFilters = { ...calImpactFilters, [input.dataset.impactFilter]: input.checked };
+        app.state.calendarImpactFilters = { ...calImpactFilters };
+        app.persist();
+        renderCalendar();
+      };
+    });
     if ($("#calMine")) $("#calMine").onchange = (e) => { calMine = e.target.checked; renderCalendar(); };
     const list = $("#calList");
     const dayHead = (label) => `<h4 class="pad" style="margin:0;padding-bottom:0">${esc(label)}</h4>`;
@@ -642,19 +667,23 @@ export function initPanels(app) {
     const mine = new Set(Object.values(app.state.watchlists || {}).flat());
     try {
       if (calView === "economic") {
-        const rows = await api.get("/api/calendar");
-        const keep = (r) => calFilter === "all" || r.impact === "High" || (calFilter === "Medium" && r.impact === "Medium");
+        const responseRows = await api.get("/api/calendar");
+        if (requestId !== calendarRequest) return;
+        const rows = responseRows
+          .filter((r) => r.country === "USD" && calImpactFilters[r.impact])
+          .sort((a, b) => a.date.localeCompare(b.date));
         let day = "";
         list.className = "";
-        list.innerHTML = rows.filter(keep).map((r) => {
+        list.innerHTML = '<div class="sub pad">Forex Factory weekly calendar · USD events only</div>' + (rows.map((r) => {
           const d = new Date(r.date);
           const label = d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
           const head = label !== day ? dayHead((day = label)) : "";
-          return `${head}<div class="card"><div class="top"><span><b>${esc(r.country)}</b> ${esc(r.title)}</span><span class="impact-${esc(r.impact)}">${esc(r.impact)}</span></div><div class="sub">${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${r.forecast ? ` · forecast ${esc(r.forecast)}` : ""}${r.previous ? ` · previous ${esc(r.previous)}` : ""}</div></div>`;
-        }).join("") || '<div class="pad hint-text">Nothing at this impact level this week.</div>';
+          return `${head}<div class="card"><div class="top"><span><b>USD</b> ${esc(r.title)}</span><span class="calendar-event-impact impact-${esc(r.impact)}">${impactLogo(r.impact)}${esc(r.impact)}</span></div><div class="sub">${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${r.forecast ? ` · forecast ${esc(r.forecast)}` : ""}${r.previous ? ` · previous ${esc(r.previous)}` : ""}</div></div>`;
+        }).join("") || '<div class="pad hint-text">No USD events match these impact filters this week.</div>');
         return;
       }
       const rows = (await api.get(`/api/${calView}?days=5`)).filter((r) => !calMine || mine.has(r.symbol));
+      if (requestId !== calendarRequest) return;
       rows.sort((x, y) => x.date.localeCompare(y.date) || (mine.has(y.symbol) - mine.has(x.symbol)) || (y.marketCap || 0) - (x.marketCap || 0));
       let day = "";
       list.className = "";
@@ -936,7 +965,6 @@ export function initPanels(app) {
       <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max drawdown", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
       <div class="equity" id="tEq"></div>
       <div id="tQuant"></div>
-      <div id="tPtq"></div>
       <table class="t"><thead><tr><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>P&amp;L %</th><th>Bars</th><th class="l">Exit reason</th></tr></thead><tbody>${r.trades
         .slice()
         .reverse()
@@ -991,8 +1019,6 @@ export function initPanels(app) {
     );
     equityChart.timeScale().fitContent();
     mountQuantChecks($("#tQuant"), r);
-    if (!app.guestMode)
-      mountPtqCheck($("#tPtq"), { strategy: r.strat, symbol: r.symbol, tf: r.tf, name: tState.name || `${displayTicker(r.symbol)} ${r.tf}` });
   }
 
   // ======================= SCREENER =======================
@@ -1852,7 +1878,6 @@ export function initPanels(app) {
       lastSymbol = sym;
       if (sideTab === "news") renderNews(side, app);
       if (!bottomEl.classList.contains("collapsed") && bottomTab === "seasonals") renderSeasonals(bottom, app);
-      if (!bottomEl.classList.contains("collapsed") && bottomTab === "financials") renderFinancials(bottom, app);
     }
     if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed"))
       renderPaper();

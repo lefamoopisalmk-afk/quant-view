@@ -1,4 +1,4 @@
-export const GOLD_SYMBOL = "BINANCE:PAXGUSDT";
+export const GOLD_SYMBOL = "FX:XAUUSD";
 
 export function createDefaultPane(
   makeUid = (name) => `i-default-${name}`,

@@ -83,7 +83,7 @@ test("public guest mode never reads or writes shared server state", async () => 
 
 test("public guest mode blocks shared writes and local-only services", async () => {
   for (const [url, body] of [
-    ["/api/alerts", { symbol: "BINANCE:PAXGUSDT" }],
+    ["/api/alerts", { symbol: "FX:XAUUSD" }],
     ["/api/custom", { name: "shared", code: "export default {}" }],
     ["/api/import/bars?name=uploaded", "ignored"],
     ["/api/webhook-test", { url: "https://example.com" }],

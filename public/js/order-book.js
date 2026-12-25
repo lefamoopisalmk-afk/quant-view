@@ -4,7 +4,8 @@ import { esc, fmtPrice, fmtNum, displayTicker } from "./api.js";
 // Mount only while the panel is open. Each message replaces the previous snapshot.
 export function mountOrderBook(container, symbol) {
   const stream = spotDepthStream(symbol);
-  container.innerHTML = `<div class="book-panel"><div class="book-head"><strong>${esc(displayTicker(symbol))} · Order book</strong><span id="bookStatus" class="hint-text">${stream ? "Connecting…" : "Binance spot data required"}</span></div>
+  const sourceLabel = symbol === "BINANCE:PAXGUSDT" ? " · Binance PAXG spot" : "";
+  container.innerHTML = `<div class="book-panel"><div class="book-head"><strong>${esc(displayTicker(symbol))} · Order book${sourceLabel}</strong><span id="bookStatus" class="hint-text">${stream ? "Connecting…" : "Binance spot data required"}</span></div>
     <div class="book-spread" id="bookSpread">Spread —</div><div class="book-columns"><div><h4 class="up">Bids</h4><div id="bookBids"></div></div><div><h4 class="down">Asks</h4><div id="bookAsks"></div></div></div></div>`;
   if (!stream) return () => {};
   const status = container.querySelector("#bookStatus"), spread = container.querySelector("#bookSpread");

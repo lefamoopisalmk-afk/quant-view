@@ -108,35 +108,30 @@ test("Kraken pairs are keyed by the names everyone else uses (BTC, DOGE), valued
   assert.equal(m.has("OLDUSD"), false);
 });
 
-test("gold falls back to PAXG when Yahoo's bars stop while its price keeps moving", async () => {
-  // A YouTube viewer saw gold 9 hours behind on US Thanksgiving: Yahoo's GC=F bars stopped at
-  // 04:58 UTC while its last trade was 14:24 UTC.
+test("gold uses the public spot XAUUSD candles", async () => {
   const now = Math.floor(Date.now() / 1000);
-  const last = now - 9 * 3600;
-  const yahoo = {
-    chart: { result: [{
-      meta: { regularMarketTime: now - 60, gmtoffset: 0, currentTradingPeriod: { regular: { start: last - 3540 } } },
-      timestamp: [last - 120, last - 60, last],
-      indicators: { quote: [{ open: [1, 2, 3], high: [1, 2, 3], low: [1, 2, 3], close: [1, 2, 3], volume: [0, 0, 0] }] },
-    }] },
-  };
+  const spot = { bars: [0, 1, 2].map((i) => ({
+    openTime: new Date((now - (2 - i) * 3600) * 1000).toISOString(),
+    open: 3600 + i, high: 3602 + i, low: 3599 + i, close: 3601 + i, tickVolume: 10,
+  })) };
   const real = globalThis.fetch;
-  mode = { "api.binance.com": 451, "data-api.binance.vision": 451, "api.binance.us": 451 };
+  mode = {};
   calls.length = 0;
   globalThis.fetch = async (url, opts) =>
-    new URL(url).host.endsWith("finance.yahoo.com") ? (calls.push("yahoo"), Response.json(yahoo)) : real(url, opts);
+    new URL(url).host === "biquote.io" ? (calls.push("biquote.io"), Response.json(spot)) : real(url, opts);
   try {
-    const r = await P.getCandles("XAUUSD", "1m", 50);
-    assert.ok(calls.includes("yahoo"), "Yahoo was asked first");
-    assert.equal(r.provider, "Coinbase");
-    assert.ok(r.notes.some((n) => n.includes("PAXG")), r.notes.join(" "));
+    const r = await P.getCandles("XAUUSD", "1h", 50);
+    assert.ok(calls.includes("biquote.io"), "BiQuote was asked for spot XAUUSD bars");
+    assert.equal(r.provider, "BiQuote");
+    assert.equal(r.candles.at(-1).close, 3603);
+    assert.ok(r.notes.some((n) => n.includes("ScoreCM")), r.notes.join(" "));
   } finally {
     globalThis.fetch = real;
   }
 });
 
-test("XAUUSD charts gold, and falls back to PAXG when Yahoo is down", async () => {
-  mode = { "query1.finance.yahoo.com": 429, "query2.finance.yahoo.com": 429 };
+test("XAUUSD charts gold and does not silently fall back to another instrument when BiQuote is down", async () => {
+  mode = { "biquote.io": 429 };
   for (const s of ["XAUUSD", "xau/usd", "FX:XAUUSD"])
     assert.equal((await P.resolve(s)).id, "FX:XAUUSD", s);
   assert.equal((await P.resolve("XAGUSD")).id, "FX:XAGUSD");
@@ -145,11 +140,8 @@ test("XAUUSD charts gold, and falls back to PAXG when Yahoo is down", async () =
     assert.equal((await P.resolve(s)).id, "YAHOO:^FTSE", s);
   calls.length = 0;
   const r = await P.getCandles("XAUUSD", "1D", 50).catch((e) => e);
-  assert.ok(
-    calls.some((h) => h.includes("binance") || h.includes("coinbase")),
-    "gold tries the PAXG token feeds after Yahoo",
-  );
-  if (!(r instanceof Error)) assert.ok(r.notes.some((n) => n.includes("PAXG")));
+  assert.ok(r instanceof Error, "no differently priced candles are used");
+  assert.equal(calls.some((h) => h.includes("binance") || h.includes("coinbase")), false);
 });
 
 test("Bybit and BloFin perpetuals: BYBIT:BTCUSDT.P and BLOFIN:BTCUSDT.P chart that exchange's own feed", async () => {

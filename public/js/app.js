@@ -1,7 +1,8 @@
 import { api, download, esc, displayTicker, exchange } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { ChartGridResizer } from "./chart-grid.js";
-import { TOOLS, drawingStyle } from "./drawings.js";
+import { TOOLS, drawingStyle, positionLevels } from "./drawings.js";
+import { alertLevelsFor } from "./alert-levels.js";
 import {
   INDICATORS,
   BY_ID,
@@ -34,6 +35,7 @@ class App {
     this.active = null;
     this.tool = "cursor";
     this.prices = {};
+    this.chartAlerts = [];
     this.priceListeners = new Set();
     this.saveTimer = null;
     this.guestSaveWarningShown = false;
@@ -58,8 +60,6 @@ class App {
     if (this.guestMode) {
       $("#alertBtn").classList.add("hidden");
       $("#sideTabs [data-tab='alerts']")?.remove();
-      $("#bottomTabs [data-tab='ptq']")?.remove();
-      $("#panelsMenu [data-panel='ptq']")?.remove();
     }
     let state = {};
     if (this.guestMode) {
@@ -92,6 +92,9 @@ class App {
       strategies: {},
       ...state,
     };
+    // Keep existing gold drawings after moving the chart from PAXG to XAUUSD.
+    if (!this.state.drawings[GOLD_SYMBOL] && Array.isArray(this.state.drawings["BINANCE:PAXGUSDT"]))
+      this.state.drawings[GOLD_SYMBOL] = this.state.drawings["BINANCE:PAXGUSDT"];
     this.barLimit = defaultBarCount();
     const savedSettings = this.state.settings || {};
     this.settings = {
@@ -137,6 +140,7 @@ class App {
     this.buildDrawbar();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
+    this.refreshChartAlerts();
     this.bindKeys();
     if (!this.guestMode) this.listenAlerts();
     this.checkHealth();
@@ -253,6 +257,7 @@ class App {
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
+      pane.drawings.setAlerts(this.chartAlertLevels(pane.cfg.symbol));
       pane.load();
     }
     [...grid.children].filter((el) => el.classList.contains("pane")).forEach((el) => {
@@ -284,10 +289,26 @@ class App {
   }
 
   onPaneLoaded(pane) {
+    pane.drawings.setAlerts(this.chartAlertLevels(pane.cfg.symbol));
     if (pane === this.active) {
       this.syncToolbar();
       this.panels?.onActiveChange?.();
     }
+  }
+
+  chartAlertLevels(symbol) {
+    return alertLevelsFor(this.chartAlerts, symbol, this.state?.watchlists || {});
+  }
+
+  async refreshChartAlerts() {
+    try {
+      const alerts = await api.get("/api/alerts");
+      this.chartAlerts = Array.isArray(alerts) ? alerts : [];
+    } catch {
+      this.chartAlerts = [];
+    }
+    for (const pane of this.panes)
+      pane.drawings.setAlerts(this.chartAlertLevels(pane.cfg.symbol));
   }
 
   // ---------- toolbar ----------
@@ -394,7 +415,7 @@ class App {
     $("#helpBtn").onclick = () => this.modal("Chart help", `<div class="drawing-settings">
       <section><h3>Market tools</h3><p>Use Market heatmap for market changes and Order book for live bids and asks.</p><p>Book data requires a Binance spot symbol and a working connection.</p></section>
       <section><h3>Replay</h3><p>Click Replay, then select a candle to start. The controls below the toolbar let you play, step or exit.</p></section>
-      <section><h3>Drawings</h3><p>Select Path and click to add points. Double-click or press Enter to finish. Double-click a drawing to open its settings.</p></section>
+      <section><h3>Drawings</h3><p>Select Path and click to add points. Double-click or press Enter to finish. Click and drag a drawing to move it, or use WASD and the arrow keys to nudge it. Hold Shift for larger nudges. Lock a drawing to keep it from moving.</p><p>Double-click a drawing to open its settings.</p></section>
       <section><h3>Chart credits</h3><p>Charts use <a class="link" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a>.</p></section></div>`);
     $("#logBtn").onclick = () => {
       this.active.cfg.log = !this.active.cfg.log;
@@ -483,13 +504,12 @@ class App {
   openMobileMenu() {
     const actions = [
       ["replay", "Bar replay"], ["heatmap", "Market heatmap"], ["orderbook", "Order book"],
-      ["tester", "Strategy tester / backtesting"], ["paper", "Paper trading"],
-      ["screener", "Screener"], ["seasonals", "Seasonals"], ["financials", "Financials"],
+      ["seasonals", "Seasonals"],
       ["editor", "Indicator editor"], ["side", "Watchlist and alerts"],
       ["timeframe", "Custom timeframe"], ["settings", "Chart settings"],
       ["theme", "Switch theme"], ["snapshot", "Download chart image"], ["csv", "Export chart data"],
       ["log", "Toggle logarithmic scale"], ["help", "Help"],
-      ...(!this.guestMode ? [["alert", "Create alert"], ["ptq", "PTQ"]] : []),
+      ...(!this.guestMode ? [["alert", "Create alert"]] : []),
       ...(!this.settings.lockedSymbol ? [["compare", "Compare symbols"]] : []),
       ...(this.accountMode ? [["signout", "Sign out"]] : []),
     ];
@@ -512,7 +532,7 @@ class App {
     card.querySelectorAll("[data-mobile-action]").forEach((button) => button.onclick = () => {
       const action = button.dataset.mobileAction;
       this.closeModal();
-      if (["heatmap", "orderbook", "tester", "paper", "screener", "seasonals", "financials", "editor", "ptq"].includes(action))
+      if (["heatmap", "orderbook", "seasonals", "editor"].includes(action))
         return this.panels?.showBottom(action, true);
       if (action === "timeframe") {
         const dialog = this.modal("Custom timeframe", '<label class="field">Timeframe<input class="in" id="mobileCustomTf" placeholder="e.g. 2h"></label><button class="btn primary" id="mobileApplyTf">Apply</button>');
@@ -610,7 +630,13 @@ class App {
     document
       .querySelectorAll("#drawbar [data-tool]")
       .forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
-    for (const p of this.panes) p.setInteractive(tool === "cursor");
+    for (const p of this.panes) {
+      p.setInteractive(tool === "cursor");
+      if (tool !== "cursor") {
+        p.hidePriceScaleAction?.();
+        if (p.alarmTagEl) p.alarmTagEl.hidden = true;
+      }
+    }
     document.body.style.cursor = tool === "cursor" ? "" : "crosshair";
   }
 
@@ -637,8 +663,48 @@ class App {
     const note = drawing.type === "text";
     const position = ["long", "short"].includes(drawing.type);
     const fib = drawing.type === "fib";
+    const pointList = Array.isArray(drawing.points) ? drawing.points : [];
     const color = (v, fallback = "#2962ff") => /^#[0-9a-f]{6}$/i.test(v || "") ? v : fallback;
+    const number = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+    const priceValue = (value) => Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "0.00";
+    const roundedPrice = (value) => Math.round(Number(value) * 100) / 100;
     const check = (key, title) => `<label class="field check-field"><input type="checkbox" data-style="${key}" ${style[key] ? "checked" : ""}>${title}</label>`;
+    const precision = pane.shown?.at(-1)?.close >= 100 ? 2 : pane.shown?.at(-1)?.close >= 1 ? 4 : 6;
+    const tickSize = 10 ** -precision;
+    const logicalAt = (point) => {
+      const logical = pane.logicalOf(point.time);
+      return Number.isFinite(logical) ? Number(logical.toFixed(2)) : 0;
+    };
+    const coordinateFields = !position && pointList.length
+      ? `<section><h3>Coordinates</h3><div class="drawing-coordinate-list">${pointList.map((point, index) =>
+        `<div class="drawing-coordinate-row"><span class="drawing-coordinate-name">#${index + 1}</span>
+          <label class="field">Price<input type="number" step="0.01" required data-coordinate-price="${index}" value="${priceValue(point.price)}"></label>
+          <label class="field">Bar<input type="number" step="0.01" required data-coordinate-bar="${index}" value="${logicalAt(point).toFixed(2)}"></label></div>`
+      ).join("")}</div></section>`
+      : "";
+    let positionFields = "";
+    if (position && pointList.length >= 3) {
+      const entry = pointList[0];
+      const { stop, target } = positionLevels(drawing);
+      const direction = drawing.type === "long" ? 1 : -1;
+      const profitTicks = Math.abs(Math.round((target - entry.price) * direction / tickSize));
+      const stopTicks = Math.abs(Math.round((entry.price - stop) * direction / tickSize));
+      const endLogical = logicalAt(pointList[1]);
+      positionFields = `<section><h3>Inputs</h3><div class="position-input-grid">
+        <label class="field">Account size<input type="number" min="0" step="any" required data-position="accountSize" value="${number(style.accountSize, 1000)}"></label>
+        <label class="field">Currency<select data-position="accountCurrency">${["USD", "EUR", "GBP"].map((v) => `<option value="${v}" ${(style.accountCurrency || "USD") === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <label class="field">Lot size<input type="number" min="0" step="any" required data-position="lotSize" value="${number(style.lotSize, 1)}"></label>
+        <label class="field">Risk<input type="number" min="0" step="any" required data-position="risk" value="${number(style.risk, 25)}"></label>
+        <label class="field">Risk unit<select data-position="riskUnit"><option value="%" ${(style.riskUnit || "%") === "%" ? "selected" : ""}>%</option><option value="account" ${style.riskUnit === "account" ? "selected" : ""}>Account currency</option></select></label>
+        <label class="field">Entry price<input type="number" step="0.01" required data-position="entryPrice" value="${priceValue(entry.price)}"></label>
+        <label class="field">Entry bar<input type="number" step="0.01" required data-position="entryBar" value="${logicalAt(entry).toFixed(2)}"></label>
+        <label class="field">Leverage<input type="number" min="0" step="any" required data-position="leverage" value="${number(style.leverage, 10000)}"></label>
+        <div class="position-level-fields"><h4>Profit level</h4><label class="field">Ticks<input type="number" min="0" step="any" required data-position="profitTicks" value="${profitTicks}"></label><label class="field">Price<input type="number" step="0.01" required data-position="targetPrice" value="${priceValue(target)}"></label></div>
+        <div class="position-level-fields"><h4>Stop level</h4><label class="field">Ticks<input type="number" min="0" step="any" required data-position="stopTicks" value="${stopTicks}"></label><label class="field">Price<input type="number" step="0.01" required data-position="stopPrice" value="${priceValue(stop)}"></label></div>
+        <label class="field">End bar<input type="number" step="0.01" required data-position="endBar" value="${endLogical.toFixed(2)}"></label>
+        <label class="field">Qty precision<select data-position="qtyPrecision">${[["default", "Default"], ...Array.from({ length: 9 }, (_, i) => [String(i), String(i)])].map(([v, label]) => `<option value="${v}" ${(String(style.qtyPrecision ?? "default") === v) ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      </div></section>`;
+    }
     const card = this.modal(`${TOOLS.find((t) => t.id === drawing.type)?.label || "Drawing"} settings`, `<div class="drawing-settings">
       ${!note && !position ? `<section><h3>Line appearance</h3><div class="form-grid"><label class="field">Line / edge color<input type="color" data-color value="${color(drawing.color)}"></label>
       <label class="field">Line width<select data-style="lineWidth">${[1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${v === style.lineWidth ? "selected" : ""}>${v}px</option>`).join("")}</select></label>
@@ -651,7 +717,9 @@ class App {
       ${rect || note ? `<section><h3>Text</h3><div class="form-grid"><label class="field">Text color<input type="color" data-style="textColor" value="${color(style.textColor)}"></label>
       <label class="field">Text size<input type="number" min="8" max="48" data-style="textSize" value="${Number(style.textSize)}"></label>
       <label class="field">Text<textarea data-text rows="3" placeholder="${rect ? "Optional text inside the rectangle" : "Enter your note"}">${esc(drawing.text || "")}</textarea></label></div></section>` : ""}
-      ${position ? `<span class="hint-text">Drag the position's handles to adjust its entry, SL, TP or width.</span>` : ""}
+      ${positionFields}
+      ${coordinateFields}
+      ${position ? `<span class="hint-text">Edit the entry, target, stop and bar range here, or drag the chart handles. These settings describe the drawing and do not place a trade.</span>` : ""}
     </div>`, { foot: '<button class="btn" data-cancel>Cancel</button><button class="btn primary" data-apply>Apply</button>' });
     if (fib) {
       const section = document.createElement("section");
@@ -676,6 +744,26 @@ class App {
         '</div>';
       card.querySelector(".drawing-settings").append(section);
     }
+    if (position) {
+      const fields = Object.fromEntries([...card.querySelectorAll("[data-position]")].map((el) => [el.dataset.position, el]));
+      const syncTicks = (source) => {
+        const entry = Number(fields.entryPrice.value);
+        if (!Number.isFinite(entry)) return;
+        const direction = drawing.type === "long" ? 1 : -1;
+        if (source === "profitTicks") fields.targetPrice.value = priceValue(entry + direction * Number(fields.profitTicks.value || 0) * tickSize);
+        else if (source === "targetPrice") fields.profitTicks.value = String(Math.abs(Math.round((Number(fields.targetPrice.value) - entry) * direction / tickSize)));
+        else if (source === "stopTicks") fields.stopPrice.value = priceValue(entry - direction * Number(fields.stopTicks.value || 0) * tickSize);
+        else if (source === "stopPrice") fields.stopTicks.value = String(Math.abs(Math.round((entry - Number(fields.stopPrice.value)) * direction / tickSize)));
+        else {
+          fields.profitTicks.value = String(Math.abs(Math.round((Number(fields.targetPrice.value) - entry) * direction / tickSize)));
+          fields.stopTicks.value = String(Math.abs(Math.round((entry - Number(fields.stopPrice.value)) * direction / tickSize)));
+        }
+      };
+      ["profitTicks", "targetPrice", "stopTicks", "stopPrice", "entryPrice"].forEach((key) => {
+        fields[key].addEventListener("input", () => syncTicks(key));
+      });
+      fields.entryPrice.addEventListener("input", () => fields.entryPrice.setCustomValidity(""));
+    }
     card.querySelector("[data-cancel]").onclick = () => this.closeModal();
     card.querySelector("[data-apply]").onclick = () => {
       if (!card.querySelector(".modal-body").querySelectorAll("input:invalid").length) {
@@ -697,6 +785,43 @@ class App {
         }
         const text = card.querySelector("[data-text]");
         if (text) drawing.text = text.value;
+        if (position && pointList.length >= 3) {
+          const fields = Object.fromEntries([...card.querySelectorAll("[data-position]")].map((el) => [el.dataset.position, el]));
+          const value = (key) => Number(fields[key].value);
+          const entryPrice = roundedPrice(value("entryPrice"));
+          const targetPrice = roundedPrice(value("targetPrice"));
+          const stopPrice = roundedPrice(value("stopPrice"));
+          const direction = drawing.type === "long" ? 1 : -1;
+          if (![entryPrice, targetPrice, stopPrice, value("entryBar"), value("endBar")].every(Number.isFinite) ||
+              (targetPrice - entryPrice) * direction <= 0 || (entryPrice - stopPrice) * direction <= 0) {
+            fields.entryPrice.focus();
+            fields.entryPrice.setCustomValidity("Enter a valid entry, target and stop on the correct sides of the entry.");
+            fields.entryPrice.reportValidity();
+            return;
+          }
+          fields.entryPrice.setCustomValidity("");
+          const entryTime = pane.timeOfLogical(value("entryBar"));
+          const endTime = pane.timeOfLogical(value("endBar"));
+          if (!Number.isFinite(entryTime) || !Number.isFinite(endTime)) return;
+          drawing.points[0] = { time: entryTime, price: entryPrice };
+          drawing.points[1] = { time: endTime, price: stopPrice };
+          drawing.points[2] = { time: endTime, price: targetPrice };
+          drawing.positionVersion = 1;
+          drawing.style = { ...drawing.style };
+          ["accountSize", "lotSize", "risk", "leverage"].forEach((key) => { drawing.style[key] = value(key); });
+          drawing.style.accountCurrency = fields.accountCurrency.value;
+          drawing.style.riskUnit = fields.riskUnit.value;
+          drawing.style.qtyPrecision = fields.qtyPrecision.value;
+        } else {
+          card.querySelectorAll("[data-coordinate-price]").forEach((el) => {
+            const index = Number(el.dataset.coordinatePrice);
+            const price = roundedPrice(el.value);
+            const bar = Number(card.querySelector(`[data-coordinate-bar="${index}"]`)?.value);
+            const time = pane.timeOfLogical(bar);
+            if (drawing.points[index] && Number.isFinite(price) && Number.isFinite(bar) && Number.isFinite(time))
+              drawing.points[index] = { ...drawing.points[index], price, time };
+          });
+        }
         pane.drawings.update();
         this.saveDrawings(pane.cfg.symbol, pane.drawings.items);
         this.closeModal();
@@ -705,11 +830,12 @@ class App {
     card.querySelector("[data-text]")?.focus();
   }
 
-  openDrawingManager(pane = this.active) {
+  async openDrawingManager(pane = this.active) {
     if (!pane) return;
+    await this.refreshChartAlerts();
     const card = this.modal(
       "Manage drawings",
-      '<p class="hint-text">Drawings on ' + esc(displayTicker(pane.cfg.symbol)) + '</p><div class="drawing-manager-list" data-drawing-list></div>',
+      '<p class="hint-text">Drawings and alarms on ' + esc(displayTicker(pane.cfg.symbol)) + '</p><div class="drawing-manager-list" data-drawing-list></div>',
       { foot: '<button class="btn danger" data-delete-all>Delete all drawings</button><button class="btn" data-done>Done</button>' },
     );
     const list = card.querySelector("[data-drawing-list]");
@@ -717,13 +843,12 @@ class App {
     const drawList = () => {
       const counts = new Map();
       const items = pane.drawings.items;
+      const alerts = this.chartAlerts.filter((alert) => alert.watchlist
+        ? (this.state.watchlists?.[alert.watchlist] || []).includes(pane.cfg.symbol)
+        : alert.symbol === pane.cfg.symbol);
       deleteAll.disabled = items.length === 0;
-      if (!items.length) {
-        list.innerHTML = '<p class="drawing-manager-empty">No drawings on this chart.</p>';
-        return;
-      }
-      list.innerHTML = items.map((item, index) => {
-        const base = TOOLS.find((tool) => tool.id === item.type)?.label || "Drawing";
+      const drawingRows = items.map((item, index) => {
+        const base = item.orderLine || TOOLS.find((tool) => tool.id === item.type)?.label || "Drawing";
         const number = (counts.get(base) || 0) + 1;
         counts.set(base, number);
         return '<div class="drawing-manager-row">' +
@@ -734,10 +859,34 @@ class App {
             '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' +
           '</button></div>';
       }).join("");
+      const alarmRows = alerts.map((alert) => {
+        const level = alertLevelsFor([alert], pane.cfg.symbol, this.state.watchlists || {})[0];
+        const label = level?.label || alert.message || `${displayTicker(pane.cfg.symbol)} alert · ${alert.tf || ""}`;
+        return '<div class="drawing-manager-row alarm-manager-row">' +
+          '<span class="drawing-manager-name" title="' + esc(label) + '">' + esc(label) +
+            `<span class="drawing-manager-status">${alert.active === false ? "Stopped" : "Active"}</span></span>` +
+          '<button type="button" class="drawing-manager-remove" data-remove-alarm="' + esc(alert.id) +
+            '" title="Delete alarm" aria-label="Delete alarm">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>' +
+          '</button></div>';
+      }).join("");
+      list.innerHTML = '<h4 class="drawing-manager-heading">Drawings</h4>' +
+        (drawingRows || '<p class="drawing-manager-empty">No drawings on this chart.</p>') +
+        '<h4 class="drawing-manager-heading">Alarms</h4>' +
+        (alarmRows || '<p class="drawing-manager-empty">No alarms on this chart.</p>');
     };
     drawList();
     card.querySelector("[data-done]").onclick = () => this.closeModal();
     list.addEventListener("click", (event) => {
+      const removeAlarm = event.target.closest("[data-remove-alarm]");
+      if (removeAlarm) {
+        removeAlarm.disabled = true;
+        api.del(`/api/alerts/${encodeURIComponent(removeAlarm.dataset.removeAlarm)}`)
+          .then(() => this.refreshChartAlerts())
+          .then(drawList)
+          .catch(() => { removeAlarm.disabled = false; });
+        return;
+      }
       const remove = event.target.closest("[data-remove-drawing]");
       if (remove) {
         const item = pane.drawings.items[Number(remove.dataset.removeDrawing)];
@@ -1148,7 +1297,7 @@ class App {
     document.addEventListener("keydown", (e) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test(
         document.activeElement?.tagName,
-      );
+      ) || document.activeElement?.isContentEditable;
       if (!typing && e.key === "Enter" && this.tool === "path" && this.active?.finishPath()) {
         e.preventDefault();
         return;
@@ -1171,6 +1320,10 @@ class App {
         return;
       }
       if (!$("#modal").classList.contains("hidden")) return;
+      if (this.active?.moveSelectedDrawingWithKey(e.key, e.shiftKey)) {
+        e.preventDefault();
+        return;
+      }
       if (!this.settings.lockedSymbol && /^[a-z0-9^]$/i.test(e.key)) {
         e.preventDefault();
         this.openSymbolSearch(e.key.toUpperCase());
@@ -1235,9 +1388,8 @@ class App {
       const e = JSON.parse(m.data);
       this.toast(`Alert: ${e.text}`, "alert", 12000);
       this.beep();
-      if ("Notification" in window && Notification.permission === "granted")
-        new Notification("Quant View alert", { body: e.text });
       this.panels?.onAlertFired?.(e);
+      this.refreshChartAlerts();
     });
   }
 

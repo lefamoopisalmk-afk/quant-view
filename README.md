@@ -2,131 +2,91 @@
 
 **Live app:** [quant-view.onrender.com](https://quant-view.onrender.com) | **Created by:** Lefa Moopisa
 
-A free trading terminal for charts, 89 indicators, drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
+Quant View is a free charting terminal for **gold spot (XAU/USD)**. It includes chart types, indicators, drawing tools, alerts, strategy testing, and bar replay. Gold is the only chart instrument in this release; it does not provide charts for crypto, stocks, ETFs, other forex pairs, or other markets.
 
-Local mode opens straight to the chart, with no login or sign-up page. It's one small Node.js app with no install step; watchlists, drawings, alerts and paper trading are saved on that computer in `data/`. Optional hosted accounts are off by default; see [Hosted accounts](docs/accounts.md).
+The chart displays **GOLD** (`FX:XAUUSD`). It uses OANDA spot gold when an OANDA feed is configured, otherwise the public BiQuote XAU/USD spot feed sourced from ScoreCM. It does not switch to gold futures or the Binance PAXG token when spot data is unavailable. Quote values can differ slightly between providers.
 
-This release is gold-only: the app displays **GOLD** and uses Binance `PAXGUSDT` market data (a gold-backed token, not spot XAUUSD). Symbol search and comparison are disabled for all profiles.
+Local mode opens straight to the chart with no login or sign-up page. Watchlists, drawings, alerts, and settings are saved on that computer in `data/`. Optional hosted accounts are off by default; see [Hosted accounts](docs/accounts.md).
 
-## Install
+## Features
 
-**With an AI coding agent (easiest).** Paste the setup prompt into Claude Code or Codex. It checks your machine, installs this, tests it, opens it in your browser and sets up your watchlist. It takes a couple of minutes.
-
-**By hand.**
-
-1. Install Node.js 18 or newer from [nodejs.org](https://nodejs.org) (the LTS version is fine).
-2. Download the [Quant View source ZIP](https://github.com/lefamoopisalmk-afk/quant-view/archive/refs/heads/main.zip) and unzip it, or run `git clone https://github.com/lefamoopisalmk-afk/quant-view.git`.
-3. In that folder, run:
-
-```bash
-npm run doctor
-```
-
-```bash
-npm start
-```
-
-There's no `npm install` step. Next time, double-click `start.command` (Mac), `start.bat` (Windows) or run `./start.sh` (Linux). On Windows, `start.bat` starts the app in the background, so you can close its command window and VS Code. The app keeps running until you stop it or Windows shuts down. Always open it this way, at the localhost address it opens: double-clicking `public/index.html` shows the page with no chart and buttons that do nothing.
-
-**Use it on a phone on the same Wi-Fi.** Start it on your computer with `HOST=0.0.0.0` (PowerShell: `$env:HOST="0.0.0.0"; node server.js`). Open the network address the app prints on your phone. The computer must stay on. This is local-network access, not public hosting; don't expose the server to the internet.
-
-## Open a public link
-
-[Create a free public preview](https://render.com/deploy?repo=https://github.com/lefamoopisalmk-afk/quant-view). It runs independently of your computer and VS Code. The preview has no sign-up page: each visitor's chart, drawings and settings are saved only in that visitor's browser, on that device. Clearing that browser's site data removes them. There is no shared server save or cloud sync.
-
-The free host sleeps after 15 minutes without visitors, so the first person back may wait about a minute. It has no persistent server disk; all shared indicator code is in this public repository. The public preview starts with the 714 Method timezones indicator, no gridlines, and teal/red candles with white borders and wicks. Its source is public and can be copied. Public guest mode disables alerts, CSV imports, private indicator editing, and PTQ connections; use the local app for those.
-
-**Install it on a phone.** Open [Quant View](https://quant-view.onrender.com) in your mobile browser. On Android, open Chrome's menu and choose **Install app** or **Add to Home screen**. On iPhone, open the site in Safari, tap **Share**, then choose **Add to Home Screen**. Launch from the new home-screen icon to use its app-style full-screen view. The first visit may take longer while Render's free service wakes up.
-
-## What's in it
-
-| You get | Notes |
+| Feature | Details |
 |---|---|
-| 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, point & figure |
-| Gold chart | Shown as **GOLD**, using Binance's `PAXGUSDT` market data |
-| Any timeframe | 1m to 1M plus custom ones like 7m, 2h, 3D, 2W. 1-second bars on Binance crypto |
-| Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with independently selectable timeframes, adjustable split sizes, shared drawings, symbol sync and crosshair sync |
-| 89 built-in indicators, no cap per chart | Moving averages, RSI, MACD, Bollinger, Ichimoku, Supertrend, VWAP and anchored VWAP, session, visible-range and fixed range (anchored) volume profiles, ADX, pivots, volume tools, candlestick patterns and more. Formulas follow the Pine Script reference |
-| Phone and lower-resource support | Touch-sized controls, an installable home-screen app, a phone-friendly layout, and a 1,200-bar device limit on compact or lower-resource devices |
-| Indicators on indicators, any timeframe | Build one indicator on another's output (an SMA of RSI), or show a higher timeframe's value (daily RSI on a 1h chart) without look-ahead |
-| Volume profile | Visible-range, session and fixed range (anchored) profiles with point of control and value area |
-| Your own indicators | Write one in the Indicator editor tab, or ask your AI agent to add a file to `custom/` |
-| 12 drawing tools | Trend line, horizontal line and ray, vertical line, parallel channel, path, rectangle, Fibonacci retracement, measure, long and short position, and text. Position drawings show target and stop areas and can be resized by their handles. Measure shows price change, percentage, pips and bars. Fibonacci levels and candle colors can be customized. Use the drawing manager to select or remove a drawing, or clear them all |
-| Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. One alert can watch a single symbol or every symbol on a watchlist. Checked every 15 seconds on your machine. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
-| Strategy tester | Rule builder or JSON, fees and slippage, stop loss, take profit, trailing stop, long and short, equity curve, trade list, CSV export |
-| Bar replay | Pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Paper trade while it plays, in a separate practice account |
-| Screener | Crypto (Binance USDT pairs), US stocks, US ETFs and India's 100 largest NSE stocks, with a technical filter such as RSI below 30 |
-| Heatmap | The 200 largest US companies by sector, or the 100 most traded crypto pairs |
-| Paper trading | Market, limit and stop orders, bracket stop and target, positions and P&L |
-| Calendars | Economic events by impact, plus US earnings and dividends for the next five trading days |
-| News and financials | Headlines for crypto and US stocks; income statement, balance sheet, cash flow, ratios and key stats for US companies; market cap, supply, volume and all-time high for coins |
-| Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
-| Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes |
+| Gold chart | Spot XAU/USD, displayed as **GOLD** |
+| 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, and point & figure |
+| Timeframes | 1m to 1M, including custom intervals such as 7m, 2h, 3D, and 2W |
+| Multi-chart layouts | Up to 16 gold charts at once, with independent timeframes and adjustable layout sizes |
+| 89 built-in indicators | Moving averages, RSI, MACD, Bollinger Bands, Ichimoku, Supertrend, VWAP, volume profiles, ADX, pivots, and more |
+| Indicator combinations | Apply an indicator to another indicator's output or display a higher timeframe without look-ahead |
+| Volume profiles | Visible-range, session, and fixed-range profiles with point of control and value area |
+| Drawing tools | 12 tools, including trend lines, horizontal levels, channels, Fibonacci retracements, measurements, positions, and text. Lock drawings to prevent accidental moves; move selected drawings with WASD or arrow keys on desktop |
+| Chart navigation | Drag the chart background to pan in either direction. Double-click a candle to open its settings; double-clicking empty chart space does not open candle settings |
+| Bar replay | Step or play through historical candles at 0.5x to 10x. Replay candles form through their open, high, low, and close values |
+| Alerts | Up to five price or indicator conditions for gold, with desktop notifications, sound, and optional Discord, Slack, or Telegram webhooks |
+| Strategy tester | Test indicator rules on historical gold prices with fees, slippage, stops, and take-profit settings |
+| Seasonals | Compare yearly gold price paths, average yearly movement, and monthly returns |
+| USD economic calendar | Weekly USD events with Low, Medium, and High impact filters |
+| Custom indicators | Add JavaScript indicators in `custom/`; see [Custom indicators](docs/custom-indicators.md) |
+| Export and display | Download chart images or CSV data; use log scale and light or dark themes |
+| Mobile | Touch-sized controls and an installable home-screen app |
 
-## Where the data comes from
+## Install locally
 
-All free and public, with automatic fallbacks:
+1. Install Node.js 18 or newer from [nodejs.org](https://nodejs.org).
+2. Download the [Quant View source ZIP](https://github.com/lefamoopisalmk-afk/quant-view/archive/refs/heads/main.zip) and unzip it, or clone the repository:
 
-| Market | Sources | Limits |
-|---|---|---|
-| Crypto | Binance, then Binance's market-data mirror, Binance.US, Coinbase, Kraken | Live. If Binance is blocked where you are, Coinbase and Kraken take over |
-| US stocks, ETFs, NDX | Yahoo when reachable, Nasdaq's public API | About 10 years of daily history. Intraday history is today's session only unless Yahoo is reachable |
-| Forex | Yahoo, then Kraken (your own OANDA token goes first, below) | Kraken gives the last 720 bars per timeframe |
-| CME futures: NQ, MNQ, ES, MES | Yahoo's continuous front month (type `NQ`, `MNQ`, `MES` or `ES1!`) | About 10 minutes delayed, and the chart says so. Live with your own Polygon futures key (below) |
-| Crypto perpetual futures | Binance USD-M futures, then Bybit (type `BTCUSDT.P` or `BTC.P`). `BYBIT:BTCUSDT.P` or `BLOFIN:BTCUSDT.P` picks that exchange's own perpetual | Live |
-| Indices, other futures, non-US stocks | Yahoo (type `YAHOO:^FTSE`, `YAHOO:GC=F`, `YAHOO:VOD.L`) | Only when Yahoo isn't rate limiting your connection |
-| Deriv synthetic indices (Volatility 75, Boom, Crash, Jump, Step) and Deriv's forex | Deriv's public feed (type `R_75`, `BOOM1000` or `DERIV:frxEURUSD`; search "vol 75") | No account needed. Needs Node 22 or newer. Deriv keeps about a year of daily bars |
-| Russian shares and indices (Sberbank, Gazprom, Lukoil, IMOEX, RTSI) | Moscow Exchange's public ISS feed (type `MOEX:SBER` or `SBER.ME`; search "moex gazp") | No account needed. 15 minutes delayed. 1m, 10m, 1h and 1D bars from MOEX, other timeframes built from them |
-| Economic calendar | Forex Factory's weekly feed | This week only |
+   ```bash
+   git clone https://github.com/lefamoopisalmk-afk/quant-view.git
+   cd quant-view
+   ```
 
-`npm run doctor` tells you which sources work from your connection.
+3. Run the connection check and start the app:
 
-## Your own data feed (optional)
+   ```bash
+   npm run doctor
+   npm start
+   ```
 
-The public sources need no account. If you have a market data key, add it and charts use it first. When your key can't load a chart, the public sources carry it and the chart says why. Every chart's legend names the source it's on.
+On Windows, you can also double-click `start.bat`; on macOS, use `start.command`; on Linux, run `./start.sh`. Open the localhost address printed by the app. Opening `public/index.html` directly does not start the chart server.
 
-| Provider | Covers | What it costs |
-|---|---|---|
-| Alpaca | US stocks and ETFs, any timeframe | A free account at alpaca.markets gives live prices on the IEX feed. Alpaca's paid plan adds the full market feed (`"feed": "sip"`) |
-| Polygon (now called Massive) | US stocks, any timeframe | The free plan is end-of-day only, 5 requests a minute. Paid plans are 15-minute delayed or live |
-| Polygon futures | NQ, MNQ, ES and MES, 1m to 1D | A Polygon futures plan; the Advanced plan is live. Charts the front contract (NQZ6 and so on), which moves to the next one 8 days before expiry |
-| OANDA | Forex and metals (EURUSD, XAUUSD), and anything your account lists as `OANDA:XAU_USD` or `OANDA:NAS100_USD`, 1m to 1D | A token from a free demo account or a real one. These are OANDA's own prices, not exchange data, so `NAS100_USD` is OANDA's index CFD price and not CME futures. What you can chart depends on your account and country |
+To use the app from a phone on the same Wi-Fi, start the server with `HOST=0.0.0.0` and open the network address printed on your computer. Keep the computer running while you use it. This is local-network access, not public hosting.
 
-Put your keys in `data/feeds.json` (make the file with any text editor, and leave out the provider you don't use):
+## Live on Render
+
+Open [Quant View](https://quant-view.onrender.com) in a browser. The Render configuration in this repository tracks `main` and deploys pushed commits automatically. The public preview runs without an account; each visitor's drawings and settings stay in that browser on that device. The public preview disables alerts, CSV imports, and private indicator editing.
+
+Render's free web services go idle after 15 minutes without incoming traffic and can take about a minute to start again. Their local files are temporary, so the live preview saves each visitor's chart state in the browser. See [Render's free service details](https://render.com/docs/free).
+
+To install the live app on a phone, open the public link in Chrome or Safari and choose **Install app** or **Add to Home Screen** from the browser menu.
+
+## Gold data
+
+The public Render app uses the BiQuote XAU/USD spot feed sourced from ScoreCM. A local installation can use an OANDA spot feed by creating `data/feeds.json`:
 
 ```json
 {
-  "alpaca": { "keyId": "PK...", "secretKey": "...", "feed": "iex" },
-  "polygon": { "apiKey": "..." },
-  "oanda": { "token": "...", "account": "practice" }
+  "oanda": { "token": "YOUR_TOKEN", "account": "practice" }
 }
 ```
 
-For OANDA, use `"account": "practice"` with a demo account's token and `"live"` with a real account's. Each token only works on its own server.
+Use `"account": "practice"` for a demo token or `"live"` for a real account. OANDA tokens only work with their matching account environment. The file stays on your computer and is not committed to Git. Run `npm run doctor` to check the configured feed.
 
-For Alpaca, sign up at alpaca.markets and generate an API key pair in your dashboard (a paper trading account's keys read market data too). Quant View only reads prices with it.
+## Custom indicators
 
-The file stays on your computer. The data folder isn't in git, updates leave it alone, and each key goes only to its own provider, in a request header. A change to the file applies on the next chart load. `npm run doctor` checks each key you added.
-
-## Your own data files
-
-The strategy tester's **Your own data** row imports two kinds of CSV, kept in `data/imports/` on your computer.
-
-- **Bars.** Columns `time, open, high, low, close, volume`, one symbol per file. An Alpaca export (`symbol, timestamp, open, ...`), a TradingView export and MetaTrader's separate date and time columns all read as they are. Times can be ISO (`2026-10-14T14:30:00Z`), `2026-10-14 14:30:00` (read as UTC) or Unix seconds. The file charts as `CSV:NAME` on its own timeframe and any longer one, built from its bars (1-minute bars give 5m, 1h, 1D and the rest), and backtests like any other symbol. Charts and tests use the most recent 20,000 bars at the timeframe you pick.
-- **Signal.** Columns `time, position`, where position is `1` (long), `0` (flat) or `-1` (short), or the words long, short and flat. Each row is the position to hold from that bar's close; it fills at the next bar's open, like every signal in the tester. The file becomes an indicator (`custom/signal-<name>.js`) and loads into the tester as rules, so **Run on chart** and **Run quant checks** test your strategy exactly as your own code decided it. Open the bars the signal was made on first.
-
-With no settings to vary, a signal gets the deflated Sharpe, cost stress and Monte Carlo checks; walk-forward, overfitting and nearby settings need a setting like an indicator's length. `POST /api/import/bars?name=NAME` and `POST /api/import/signal?name=NAME` take the CSV as the request body, for scripts (see [`docs/api.md`](docs/api.md)).
-
-## Your own indicators
-
-Each custom indicator is a JavaScript file in `custom/`, in one standard format: [`docs/custom-indicators.md`](docs/custom-indicators.md) sets out the inputs, outputs, plotting and how to add one, and [`docs/indicator-template.js`](docs/indicator-template.js) is a file to start from. Every indicator is checked against the format before it loads, and a file that doesn't fit is refused with each problem named. New charts include the no-gap candle overlay by default. It changes displayed candle opens only; indicators and strategy tests still use the original market data. It leaves the chart's normal candle colors alone unless you choose its optional teal/red and white-edge style. Other custom indicators are available to add but are not automatically applied. This one is included as an example:
+Each custom indicator is a JavaScript file in `custom/`. See the [indicator guide](docs/custom-indicators.md) for the input, output, plotting, and validation rules. This is a minimal example:
 
 ```js
 export default {
   name: 'EMA ribbon squeeze',
   overlay: true,
-  inputs: [{ key: 'fast', label: 'Fast EMA', type: 'int', default: 8 }, { key: 'slow', label: 'Slow EMA', type: 'int', default: 34 }],
-  outputs: [{ key: 'fast', label: 'Fast', kind: 'line', color: '#26a69a' }, { key: 'slow', label: 'Slow', kind: 'line', color: '#ef5350' }],
+  inputs: [
+    { key: 'fast', label: 'Fast EMA', type: 'int', default: 8 },
+    { key: 'slow', label: 'Slow EMA', type: 'int', default: 34 },
+  ],
+  outputs: [
+    { key: 'fast', label: 'Fast', kind: 'line', color: '#26a69a' },
+    { key: 'slow', label: 'Slow', kind: 'line', color: '#ef5350' },
+  ],
   calc(bars, p, ta) {
     const close = ta.source(bars, 'close');
     return { fast: ta.ema(close, p.fast), slow: ta.ema(close, p.slow) };
@@ -134,74 +94,49 @@ export default {
 };
 ```
 
-`ta` has `sma, ema, rma, wma, hma, rsi, atr, stdev, highest, lowest, crossover, crossunder, source` and `compute(id, bars, params)` for any built-in indicator. Return `markers` to put arrows or labels on the chart. To turn a Pine `alertcondition` into an alert, return the signal as an output (1 or 0) and alert on it: [`docs/alert-example.js`](docs/alert-example.js) is a working one.
-
 ## Strategy format
 
-The tester, alerts and screener share one rule format, so an AI agent can write strategies for you:
+The tester uses JSON rules built from indicators and price fields. For example:
 
 ```json
 {
-  "indicators": { "fast": { "id": "ema", "params": { "length": 9 } }, "slow": { "id": "ema", "params": { "length": 21 } } },
+  "indicators": {
+    "fast": { "id": "ema", "params": { "length": 9 } },
+    "slow": { "id": "ema", "params": { "length": 21 } }
+  },
   "entryLong": [{ "left": "fast", "op": "crossesAbove", "right": "slow" }],
   "exitLong": [{ "left": "fast", "op": "crossesBelow", "right": "slow" }],
-  "stopLossPct": 5, "feePct": 0.1, "slippagePct": 0.05
+  "stopLossPct": 5,
+  "feePct": 0.1,
+  "slippagePct": 0.05
 }
 ```
 
-Entry conditions must all be true. Exits need all of theirs too, unless you set `"exitMatch": "any"` to exit on whichever one fires first. `"maxBarsInTrade": 10` closes a trade after 10 bars if nothing else has.
+Entry conditions must all be true. Exits need all their conditions unless `"exitMatch": "any"` is set. A backtest describes how a rule performed on past prices; it does not predict future results.
 
-`"spreadPct"` is the bid to ask spread: buys fill at the ask, sells at the bid, and stops trigger on that side (the tester's Live spread button reads it from Binance, Coinbase or Kraken). `"intrabar"` sets how stops and targets fill inside a bar: `"worst"` (stop first when a bar touches both, the default), `"ohlc"` (TradingView's path: open, the nearer of high and low, the other, close) or `"magnifier"` (the real lower-timeframe bars inside each bar, like TradingView's bar magnifier).
-
-Operators: `>`, `<`, `>=`, `<=`, `crossesAbove`, `crossesBelow`, `crosses`. Operands: a number, a price field (`close`, `high`, `hl2`...), an indicator key, or `key.output` such as `macd.signal`. Signals use a bar's close and fill at the next bar's open.
-
-A backtest shows how rules did on past prices. It doesn't tell you whether the result was luck.
-
-## Drive it from your own code
-
-Everything in the app runs through a local HTTP API on your computer, so your own scripts can use it: bars and quotes, backtests with the quant checks (`POST /api/backtest`), alerts with webhooks, and a live stream of alerts as they fire. [`docs/api.md`](docs/api.md) lists every request. `examples/` has working Python and Rust programs, with nothing extra to install:
-
-```bash
-python3 examples/python/quant_terminal.py
-cd examples/rust && cargo run --release
-```
-
-Add `--listen` to either one to print alerts as they fire. Trading real money happens in PTQ (below).
-
-## Works with PTQ
-
-If you run [PTQ](https://www.part-timequant.com/) on the same computer (`ptq serve`), Quant View finds it automatically:
-
-- **Check with PTQ** appears under every strategy tester result. It sends the rules to PTQ, which backtests them on its own engine and checks whether the result was luck: walk-forward, overfitting (PBO), deflated Sharpe and higher costs. The strategy is saved in your PTQ.
-- **The PTQ tab** shows your PTQ account, positions, armed strategies and recent orders, with a button that stops all PTQ trading.
-- **Trading it** happens in PTQ. Connect your account in PTQ, then arm the strategy on the command line (`ptq arm-strategy <id> --max-notional 100`). PTQ shows what you're agreeing to before anything trades.
-
-Quant View never sees your PTQ licence key or your exchange keys, never places an order and never arms a strategy. It can only make PTQ do less: engage its stop, or disarm a strategy. It reads the lease `ptq activate` saved on this computer and talks to PTQ on `127.0.0.1:8787` (set `PTQ_URL` to change that). PTQ's builder takes SMA, EMA, RSI, ATR, ROC, standard deviation, Bollinger Bands, MACD, Donchian highs and lows and volume; anything else is refused with the reason rather than approximated.
+For local scripts that read chart data, run backtests, or manage alerts, see the [Local API guide](docs/api.md).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `npm start` | Start and open your browser (http://localhost:3777, or the next free port) |
+| `npm start` | Start the app and open a browser |
 | `npm run serve` | Start without opening a browser |
-| `npm run doctor` | Check Node and which data sources you can reach |
-| `npm test` | Offline tests (indicators, backtester, server) |
-| `npm run smoke` | Start the server and check it serves live data |
+| `npm run doctor` | Check Node.js and the gold data feed |
+| `npm test` | Run the offline test suite |
+| `npm run smoke` | Start the server and check live data responses |
 | `node scripts/stop.js` | Stop the background server |
-| `PTQ_URL=http://127.0.0.1:8787 npm start` | Point the PTQ connector somewhere else |
-| `npm run compare -- BTCUSDT 1D 2026-10-10` | Print indicator values for one bar, to check against another charting tool |
+| `npm run compare -- GOLD 1D YYYY-MM-DD` | Print indicator values for a gold candle |
 
-`PORT=4000 npm start` picks a port. `HOST=0.0.0.0 npm start` lets a phone on your home network open it (only do that on a network you trust).
+Set `PORT=4000` to choose a port. Set `HOST=0.0.0.0` to allow access from another device on your local network.
 
 ## Limits
 
-- Local mode runs on your computer. Close the laptop and local alerts stop.
-- No broker connection. Paper trading only, on purpose.
-- Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
-- No social feed or cloud sync. The public app saves each visitor's charts and settings in that browser on that device.
+- Quant View charts gold spot only. It does not connect to a broker or place live orders.
+- Local alerts stop when the computer or app is off.
+- The public Render preview has no persistent server disk; visitor settings are stored in each visitor's browser.
+- This project is not financial advice.
 
 ## Licence and credits
 
-The app code is MIT. The no-gap candle indicator is adapted from echepata's Pine Script and is under the Mozilla Public License 2.0 (see its source notice). The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the app links to TradingView under Help > Chart credits. Quant View isn't affiliated with or endorsed by TradingView, Inc. See `NOTICE`.
-
-Nothing here is financial advice.
+The app code is MIT licensed. The no-gap candle indicator is adapted from echepata's Pine Script and is under the Mozilla Public License 2.0 (see its source notice). The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0). Quant View is not affiliated with or endorsed by TradingView, Inc. See `NOTICE`.

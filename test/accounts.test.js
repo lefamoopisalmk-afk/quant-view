@@ -125,14 +125,14 @@ test("chart state, alerts, imports and custom indicators stay private per accoun
   );
   const ownState = await (await request("/api/state", firstCookie)).json();
   assert.equal(ownState.layout, "4");
-  assert.deepEqual(ownState.watchlists, { Main: ["BINANCE:PAXGUSDT"] });
+  assert.deepEqual(ownState.watchlists, { Main: ["FX:XAUUSD"] });
   assert.equal(
     (await (await request("/api/state", secondCookie)).json()).layout,
     undefined,
   );
 
   const alert = await request("/api/alerts", firstCookie, "POST", {
-    symbol: "BINANCE:PAXGUSDT",
+    symbol: "FX:XAUUSD",
     tf: "1D",
     left: "close",
     op: ">",

@@ -98,12 +98,12 @@ calc(bars, p, ta) {
 
 Then set the alert:
 
-- **In the app:** Create alert, pick your indicator on the left, choose the output (`buy`), set it to "greater than" Value `0`, and pick "Once per bar close" so it only fires on a finished bar. Set Check to a watchlist to run it on every symbol there.
+- **In the app:** Create alert, pick your indicator on the left, choose the output (`buy`), set it to "greater than" Value `0`, and pick "Once per bar close" so it only fires on a finished gold candle.
 - **From code:** `POST /api/alerts` (see [`api.md`](api.md)) with your indicator under `indicators` and its output as `key.output`:
 
 ```json
 {
-  "symbol": "BINANCE:BTCUSDT", "tf": "1h",
+  "symbol": "GOLD", "tf": "1h",
   "indicators": { "sig": { "id": "custom:alert-example", "params": { "fast": 9, "slow": 21 } } },
   "conditions": [{ "left": "sig.buy", "op": ">", "right": 0 }],
   "trigger": "oncePerBarClose",
@@ -128,4 +128,4 @@ This indicator doesn't follow the format (docs/custom-indicators.md):
 - input "length": an int input needs a whole-number default
 ```
 
-Once it's loaded, an indicator works everywhere a built-in one does: on charts, inside other indicators, in the strategy tester, alerts and the screener.
+Once it's loaded, an indicator works anywhere a built-in indicator can be used on the gold chart, including indicator combinations, the strategy tester, and alerts.

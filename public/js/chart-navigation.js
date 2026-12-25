@@ -8,10 +8,13 @@ const icons = {
 const labels = { out: "Zoom out", in: "Zoom in", left: "Scroll left", right: "Scroll right", reset: "Reset chart view" };
 
 export class ChartNavigation {
-  constructor(pane, chartEl, { getScale, reset, canNavigate, manual, adjustFollow }) {
+  constructor(pane, chartEl, { getScale, getPriceScale, getPaneHeight, isLogarithmic, reset, canNavigate, manual, adjustFollow }) {
     this.pane = pane;
     this.chartEl = chartEl;
     this.getScale = getScale;
+    this.getPriceScale = getPriceScale;
+    this.getPaneHeight = getPaneHeight;
+    this.isLogarithmic = isLogarithmic;
     this.reset = reset;
     this.canNavigate = canNavigate;
     this.manual = manual;
@@ -74,23 +77,37 @@ export class ChartNavigation {
     chartEl.addEventListener("pointerdown", (e) => {
       if (!this.canNavigate() || e.button !== 0) return;
       const r = chartEl.getBoundingClientRect();
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, range: getScale().getVisibleLogicalRange(),
-        priceAxis: e.clientX - r.left > getScale().width() });
+      const priceScale = this.getPriceScale?.();
+      this.pointers.set(e.pointerId, {
+        x: e.clientX, y: e.clientY, pointerType: e.pointerType,
+        range: getScale().getVisibleLogicalRange(),
+        priceRange: priceScale?.getVisibleRange?.(),
+        mainPane: e.clientY - r.top <= (this.getPaneHeight?.() || chartEl.clientHeight),
+        priceAxis: e.clientX - r.left > getScale().width(),
+      });
+      this.syncPanCursor();
     }, opts);
     window.addEventListener("pointermove", (e) => {
       const p = this.pointers.get(e.pointerId);
       if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) < 3) return;
-      if (!p.notified) { p.notified = true; this.manual?.(); }
+      if (!p.notified) { p.notified = true; this.syncPanCursor(); this.manual?.(); }
       if (p.priceAxis) this.markChanged();
-      else this.checkAfter(p.range);
+      else {
+        const dx = e.clientX - p.x, dy = e.clientY - p.y;
+        if (p.mainPane && p.pointerType !== "touch" &&
+            (p.pricePanning || (Math.abs(dy) >= 5 && Math.abs(dy) > Math.abs(dx) * 1.2)))
+          this.panPrice(p, dy);
+        this.checkAfter(p.range, p.priceRange);
+      }
     }, opts);
     for (const event of ["pointerup", "pointercancel"])
       window.addEventListener(event, (e) => {
         this.pointers.delete(e.pointerId);
+        this.syncPanCursor();
         this.stopHold();
         if (this.activeTouchPointers.delete(e.pointerId)) this.endTemporary();
       }, opts);
-    window.addEventListener("blur", () => { this.pointers.clear(); this.stopHold(); }, opts);
+    window.addEventListener("blur", () => { this.pointers.clear(); this.syncPanCursor(); this.stopHold(); }, opts);
     chartEl.addEventListener("wheel", () => {
       if (canNavigate()) { this.manual?.(); this.checkAfter(getScale().getVisibleLogicalRange()); }
     }, opts);
@@ -130,12 +147,45 @@ export class ChartNavigation {
     const r = this.chartEl.getBoundingClientRect(), scale = this.getScale();
     this.el.classList.toggle("is-near", nearTimeAxis(r, e.clientX, e.clientY, scale.width(), scale.height() || 28));
   }
-  checkAfter(before) {
+  syncPanCursor() {
+    this.chartEl.classList.toggle("is-panning", this.pointers.size > 0);
+  }
+  panPrice(pointer, deltaY) {
+    const priceScale = this.getPriceScale?.();
+    const height = this.getPaneHeight?.() || this.chartEl.clientHeight;
+    if (!priceScale?.setVisibleRange || height <= 0) return;
+    let range = pointer.priceRange;
+    if (!pointer.pricePanning) {
+      if (typeof priceScale.setAutoScale === "function") priceScale.setAutoScale(false);
+      const current = priceScale.getVisibleRange?.();
+      if (current && Number.isFinite(current.from) && Number.isFinite(current.to)) range = current;
+      if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return;
+      pointer.priceRange = range;
+      pointer.pricePanning = true;
+      this.markChanged();
+    }
+    if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return;
+    let next;
+    if (this.isLogarithmic?.() && range.from > 0 && range.to > 0) {
+      const factor = Math.exp(Math.log(range.to / range.from) * deltaY / height);
+      next = { from: range.from * factor, to: range.to * factor };
+    } else {
+      const shift = (range.to - range.from) * deltaY / height;
+      next = { from: range.from + shift, to: range.to + shift };
+    }
+    if (Number.isFinite(next.from) && Number.isFinite(next.to) && next.from < next.to)
+      priceScale.setVisibleRange(next);
+  }
+  checkAfter(before, priceBefore = null) {
     if (!before) return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (this.events.signal.aborted) return;
       const after = this.getScale().getVisibleLogicalRange();
-      if (after && (Math.abs(after.from - before.from) > 0.01 || Math.abs(after.to - before.to) > 0.01)) this.markChanged();
+      const priceAfter = this.getPriceScale?.()?.getVisibleRange?.();
+      const timeChanged = after && (Math.abs(after.from - before.from) > 0.01 || Math.abs(after.to - before.to) > 0.01);
+      const priceChanged = priceBefore && priceAfter &&
+        (Math.abs(priceAfter.from - priceBefore.from) > 1e-9 || Math.abs(priceAfter.to - priceBefore.to) > 1e-9);
+      if (timeChanged || priceChanged) this.markChanged();
     }));
   }
   markChanged() { this.changed = true; this.el.querySelector('[data-action="reset"]').hidden = false; }

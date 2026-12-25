@@ -61,13 +61,13 @@ export const TOOLS = [
     id: "long",
     label: "Long position",
     points: 1,
-    icon: '<rect x="4" y="5" width="16" height="7" fill="currentColor" fill-opacity=".25"/><rect x="4" y="12" width="16" height="7"/>',
+    icon: '<rect x="3" y="3" width="18" height="18" rx="4"/><text x="8.2" y="16.1" fill="currentColor" stroke="none" font-size="11" font-weight="700" font-family="Arial, sans-serif">L</text><path d="M16 16V8m-3 3 3-3 3 3"/>',
   },
   {
     id: "short",
     label: "Short position",
     points: 1,
-    icon: '<rect x="4" y="5" width="16" height="7"/><rect x="4" y="12" width="16" height="7" fill="currentColor" fill-opacity=".25"/>',
+    icon: '<rect x="3" y="3" width="18" height="18" rx="4"/><text x="7.8" y="16.1" fill="currentColor" stroke="none" font-size="11" font-weight="700" font-family="Arial, sans-serif">S</text><path d="M16 8v8m-3-3 3 3 3-3"/>',
   },
   {
     id: "text",
@@ -332,6 +332,8 @@ export class DrawingLayer {
     this.hovered = null;
     this.indicatorRays = [];
     this.indicatorVerticals = [];
+    this.alerts = [];
+    this.axisPriceLines = new Map();
     this.positionCache = new WeakMap();
     this._view = {
       zOrder: () => "top",
@@ -358,6 +360,10 @@ export class DrawingLayer {
     this.requestUpdate = requestUpdate;
   }
   detached() {
+    for (const { line } of this.axisPriceLines.values()) {
+      try { this.series?.removePriceLine(line); } catch { /* series is already detached */ }
+    }
+    this.axisPriceLines.clear();
     this.series = null;
   }
   updateAllViews() {}
@@ -365,6 +371,7 @@ export class DrawingLayer {
     return [this._view];
   }
   update() {
+    this.pane.updateTimeAxisHighlight?.();
     this.requestUpdate?.();
   }
 
@@ -394,10 +401,17 @@ export class DrawingLayer {
     this.update();
   }
 
+  setAlerts(alerts = []) {
+    this.alerts = Array.isArray(alerts) ? alerts : [];
+    this.update();
+  }
+
   draw(ctx, size) {
+    this.syncAxisPriceLines(size);
     ctx.save();
     ctx.font = "11px -apple-system, Segoe UI, Roboto, sans-serif";
     this.drawIndicatorLines(ctx, size);
+    this.drawAlerts(ctx, size);
     for (const d of [...this.items, ...(this.temp ? [this.temp] : [])]) {
       ctx.save();
       try {
@@ -409,6 +423,85 @@ export class DrawingLayer {
       }
     }
     ctx.restore();
+  }
+
+  drawAlerts(ctx, size) {
+    ctx.save();
+    for (const alert of this.alerts) {
+      const y = this.y(alert.price);
+      if (!Number.isFinite(y) || y < 0 || y > size.height || size.width < 8) continue;
+      const color = alert.active ? "#b9bec8" : "#737985";
+      ctx.globalAlpha = alert.active ? 0.9 : 0.45;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(size.width - 7, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(size.width - 7, y - 4);
+      ctx.lineTo(size.width - 1, y);
+      ctx.lineTo(size.width - 7, y + 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Keep drawing coordinates on the chart's price scale, where they stay aligned with the grid.
+  // A diagonal ray's marker follows the price where its projected line meets the right edge.
+  syncAxisPriceLines(size) {
+    if (!this.series?.createPriceLine) return;
+    const wanted = new Map();
+    for (const d of this.items) {
+      if (!["hline", "hray", "ray"].includes(d.type) || !d.points?.length) continue;
+      const [a, b] = d.points;
+      let price = a.price;
+      if (d.type === "ray") {
+        if (!b) continue;
+        const ax = this.x(a.time), bx = this.x(b.time);
+        const ay = this.y(a.price), by = this.y(b.price);
+        if (ax == null || bx == null || ay == null || by == null || bx <= ax || ax > size.width) continue;
+        const yAtScale = ay + ((size.width - ax) * (by - ay)) / (bx - ax);
+        if (yAtScale < 0 || yAtScale > size.height) continue;
+        price = this.series.coordinateToPrice(yAtScale);
+      } else if (d.type === "hray") {
+        const ax = this.x(a.time);
+        if (ax == null || ax > size.width) continue;
+      }
+      if (!Number.isFinite(price)) continue;
+      wanted.set(d.id, { price, color: d.color || COLORS.line });
+    }
+
+    for (const [id, previous] of this.axisPriceLines) {
+      if (!wanted.has(id)) {
+        try { this.series.removePriceLine(previous.line); } catch { /* already removed */ }
+        this.axisPriceLines.delete(id);
+      }
+    }
+    for (const [id, marker] of wanted) {
+      const options = {
+        price: marker.price,
+        color: marker.color,
+        lineVisible: false,
+        axisLabelVisible: true,
+        axisLabelColor: marker.color,
+        axisLabelTextColor: "#ffffff",
+      };
+      const previous = this.axisPriceLines.get(id);
+      if (previous) {
+        if (previous.price !== marker.price || previous.color !== marker.color) {
+          previous.line.applyOptions(options);
+          this.axisPriceLines.set(id, { ...marker, line: previous.line });
+        }
+      } else {
+        const line = this.series.createPriceLine(options);
+        this.axisPriceLines.set(id, { ...marker, line });
+      }
+    }
   }
 
   drawIndicatorLines(ctx, size) {
@@ -544,11 +637,10 @@ export class DrawingLayer {
       }
       case "hline":
         line(0, a.y, size.width, a.y);
-        label(price(a.price), size.width - 4, a.y - 10, "right");
+        if (d.orderLine) label(d.orderLine, 6, a.y - 11, "left", color);
         break;
       case "hray":
         line(a.x, a.y, size.width, a.y);
-        label(price(a.price), size.width - 4, a.y - 10, "right");
         break;
       case "vline":
         line(a.x, 0, a.x, size.height);
@@ -676,18 +768,32 @@ export class DrawingLayer {
           if (start != null && end != null && hitY != null) {
             const from = Math.max(left, Math.min(right, start));
             const to = Math.max(left, Math.min(right, end));
-            const hitLevels = outcome.kind === "both" ? [yt, ys] :
-              outcome.kind === "target" ? [yt] : outcome.kind === "stop" ? [ys] : [];
-            for (const level of hitLevels) {
-              ctx.fillStyle = outcome.kind === "both" ? "rgba(255,183,77,0.22)" :
-                outcome.kind === "target" ? "rgba(129,199,132,0.25)" : "rgba(239,83,80,0.25)";
-              ctx.fillRect(Math.min(from, to), Math.min(a.y, level), Math.abs(to - from), Math.abs(level - a.y));
-              ctx.strokeStyle = outcome.kind === "both" ? "#ffb74d" :
-                outcome.kind === "target" ? "#66bb6a" : "#ef5350";
-              ctx.lineWidth = 1;
-              line(to, a.y, to, level);
+            if (outcome.kind !== "both") {
+              const isProfit = outcome.kind === "target" ||
+                (outcome.kind === "open" && (outcome.price - a.price) * (d.type === "long" ? 1 : -1) >= 0);
+              const progressColor = isProfit ? "#66bb6a" : "#ef5350";
+              const progressFill = isProfit ? "rgba(76,175,80,0.38)" : "rgba(239,83,80,0.34)";
+              const verticalTop = Math.min(yt, ys, a.y);
+              const verticalBottom = Math.max(yt, ys, a.y);
+
+              // Shade the portion of the position that has progressed up to the latest
+              // candle, then mark that candle across the full position grid.
+              if (Math.abs(hitY - a.y) > 0.5 && Math.abs(to - from) > 0.5) {
+                ctx.fillStyle = progressFill;
+                ctx.fillRect(Math.min(from, to), Math.min(a.y, hitY), Math.abs(to - from), Math.abs(hitY - a.y));
+                ctx.strokeStyle = progressColor;
+                ctx.lineWidth = 1;
+                line(to, Math.min(a.y, hitY), to, Math.max(a.y, hitY));
+                line(Math.min(from, to), hitY, Math.max(from, to), hitY);
+              }
+              ctx.strokeStyle = progressColor;
+              ctx.globalAlpha = 0.75;
+              ctx.setLineDash([3, 3]);
+              line(to, verticalTop, to, verticalBottom);
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 1;
             }
-            ctx.strokeStyle = "rgba(178,181,190,0.8)";
+            ctx.strokeStyle = outcome.kind === "both" ? "#ffb74d" : "rgba(178,181,190,0.8)";
             ctx.lineWidth = 1;
             ctx.setLineDash([3, 4]);
             line(from, a.y, to, hitY);
@@ -748,7 +854,7 @@ export class DrawingLayer {
       default:
         break;
     }
-    if (active || (d === this.hovered && ["long", "short"].includes(d.type))) {
+    if (!d.locked && (active || (d === this.hovered && ["long", "short"].includes(d.type)))) {
       if (["long", "short"].includes(d.type)) {
         const end = positionSpan(a.x, b.x).end;
         const { stop, target } = positionLevels(d);

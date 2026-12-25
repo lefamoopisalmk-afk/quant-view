@@ -35,7 +35,7 @@ const VERSION = JSON.parse(
 ).version;
 let HOST = process.env.HOST || (process.env.QT_AUTH === "1" || process.env.QT_PUBLIC_GUEST === "1" ? "0.0.0.0" : "127.0.0.1");
 const START_PORT = Number(process.env.PORT) || 3777;
-const GOLD_SYMBOL = "BINANCE:PAXGUSDT";
+const GOLD_SYMBOL = "FX:XAUUSD";
 let accountsEnabled = process.env.QT_AUTH === "1";
 let publicGuestEnabled = process.env.QT_PUBLIC_GUEST === "1";
 let accountStore = null;
@@ -52,10 +52,9 @@ function isHostedProfile() {
 }
 
 function isGoldSymbol(symbol) {
-  return String(symbol || "")
-    .trim()
-    .toUpperCase()
-    .replace(/^BINANCE:/, "") === "PAXGUSDT";
+  return ["FX:XAUUSD", "XAUUSD", "BINANCE:PAXGUSDT", "PAXGUSDT"].includes(
+    String(symbol || "").trim().toUpperCase(),
+  );
 }
 
 function validateHostedWebhook(value) {
@@ -86,7 +85,7 @@ function validateHostedWebhook(value) {
 
 function validateHostedAlert(input) {
   if (input.symbol && !isGoldSymbol(input.symbol))
-    throw httpError(403, "Hosted alerts are limited to BINANCE:PAXGUSDT.");
+    throw httpError(403, "Hosted alerts are limited to GOLD.");
   if (input.watchlist && input.watchlist !== "Main")
     throw httpError(403, "Hosted alerts are limited to your gold watchlist.");
 }
@@ -373,8 +372,8 @@ async function getCandlesForUser(userId, symbol, tf, limit) {
   if (publicGuestEnabled && String(symbol).startsWith("CSV:"))
     throw httpError(403, "Imported files are not available in public guest mode.");
   if (isHostedProfile() && !isGoldSymbol(symbol))
-    throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
-  return data.getCandles(symbol, tf, limit);
+    throw httpError(403, "Only GOLD is available.");
+  return data.getCandles(isGoldSymbol(symbol) ? GOLD_SYMBOL : symbol, tf, limit);
 }
 
 async function saveAccountCustom(userId, file, code) {
@@ -533,7 +532,7 @@ async function handle(req, res) {
     if (p === "/api/probe") return send(res, 200, await data.probeAll());
     if (p === "/api/resolve" && isHostedProfile()) {
       if (!isGoldSymbol(q.symbol))
-        throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
+        throw httpError(403, "Only GOLD is available.");
       return send(res, 200, await data.resolve(GOLD_SYMBOL));
     }
     if (p === "/api/resolve")
@@ -542,7 +541,7 @@ async function handle(req, res) {
       return send(
         res,
         200,
-        await data.search(isHostedProfile() ? "PAXGUSDT" : q.q),
+        await data.search(isHostedProfile() ? "XAUUSD" : q.q),
       );
     if (p === "/api/spread") {
       if (isHostedProfile())
@@ -551,14 +550,14 @@ async function handle(req, res) {
     }
     if (p === "/api/orderflow/trades") {
       if (isHostedProfile() && !isGoldSymbol(q.symbol))
-        throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
+        throw httpError(403, "Only GOLD is available.");
       if (!/^BINANCE:[A-Z0-9]{4,24}$/i.test(q.symbol || ""))
         throw httpError(400, "Order flow requires a Binance spot symbol.");
       return send(res, 200, await data.getBinanceAggregateTrades(q.symbol));
     }
     if (p === "/api/candles") {
       if (isHostedProfile() && !isGoldSymbol(q.symbol))
-        throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
+        throw httpError(403, "Only GOLD is available.");
     }
     if (p === "/api/candles")
       return send(
@@ -575,7 +574,7 @@ async function handle(req, res) {
       if (isHostedProfile()) {
         const symbols = (q.symbols || "").split(",").filter(Boolean);
         if (symbols.some((symbol) => !isGoldSymbol(symbol)))
-          throw httpError(403, "Only BINANCE:PAXGUSDT is available.");
+          throw httpError(403, "Only GOLD is available.");
       }
     }
     if (p === "/api/quotes")

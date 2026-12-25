@@ -6,7 +6,7 @@ import { parseDepthSnapshot, spotDepthStream } from "../public/lib/order-book.js
 import { pathArrowSegments } from "../public/js/drawings.js";
 
 test("new charts start on the gold instrument", () => {
-  assert.equal(GOLD_SYMBOL, "BINANCE:PAXGUSDT");
+  assert.equal(GOLD_SYMBOL, "FX:XAUUSD");
   assert.equal(createDefaultPane().symbol, GOLD_SYMBOL);
 });
 
@@ -16,7 +16,8 @@ test("book snapshots sort levels and accumulate size from the best price", () =>
   assert.deepEqual(book.asks, [{ price: 101, quantity: 1, total: 1 }, { price: 102, quantity: 4, total: 5 }]);
   assert.equal(book.spread, 1);
   assert.equal(parseDepthSnapshot({ bids: [], asks: [] }), null);
-  assert.equal(spotDepthStream(GOLD_SYMBOL), "paxgusdt@depth20@1000ms");
+  assert.equal(spotDepthStream(GOLD_SYMBOL), null);
+  assert.equal(spotDepthStream("BINANCE:PAXGUSDT"), "paxgusdt@depth20@1000ms");
   assert.equal(spotDepthStream("YAHOO:GC=F"), null);
 });
 
